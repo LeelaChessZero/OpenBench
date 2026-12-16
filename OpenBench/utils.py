@@ -620,6 +620,11 @@ def update_test(request, machine):
 
             test.finished = test.games >= 2 * test.spsa_run.pairs_per * test.spsa_run.iterations
 
+        elif test.test_mode == 'BAYES':
+
+            from OpenBench.bayes.workloads import record_bayes_result
+            record_bayes_result(test, machine, losses, draws, wins, LL, LD, DD, DW, WW)
+
         elif test.test_mode == 'DATAGEN':
 
             # Finished, and always passing, for a completed DATAGEN Workload

@@ -1,0 +1,33 @@
+<div id="bayes-right-section" style="display: none;">
+
+    <h3> Bayesian Optimization Settings </h3>
+
+    <div class="row">
+        <label for="bayes_iterations"> Evaluations </label>
+        <input value="200" id="bayes_iterations" name="bayes_iterations">
+    </div>
+    <div class="row">
+        <label for="bayes_pairs_per"> Pairs Per Eval </label>
+        <input value="50" id="bayes_pairs_per" name="bayes_pairs_per">
+    </div>
+    <div class="row">
+        <label for="bayes_n_initial"> Initial Points </label>
+        <input value="16" id="bayes_n_initial" name="bayes_n_initial">
+    </div>
+    <div class="row">
+        <label for="bayes_acq_function"> Acquisition </label>
+        <select id="bayes_acq_function" name="bayes_acq_function">
+            <option selected value="PVRS"> PVRS (kiudee default) </option>
+            <option value="EI"> Expected Improvement (EI) </option>
+            <option value="LCB"> Upper Confidence Bound (LCB) </option>
+        </select>
+    </div>
+    <div class="row">
+        <label for="bayes_outcome_model"> Outcome Model </label>
+        <select id="bayes_outcome_model" name="bayes_outcome_model">
+            <option selected value="HEXANOMIAL"> Hexanomial (DD vs WL) </option>
+            <option value="PENTANOMIAL"> Pentanomial </option>
+        </select>
+    </div>
+
+</div>

@@ -1,0 +1,83 @@
+<div id="bayes-dashboard" class="w-100 mt-3" style="float:left;" data-workload-id="{{ workload.id }}">
+
+    <!-- Best Parameters Table -->
+    <div class="bayes-card">
+        <div class="bayes-card-header">
+            <span class="bayes-title">Bayesian Optimization — Estimated Optimum</span>
+            <span id="bayes-status-pill" class="bayes-pill">Loading...</span>
+        </div>
+        <div style="overflow-x: auto;">
+            <table class="stripes wrappable">
+                <thead>
+                    <tr class="table-header">
+                        <th>Parameter</th>
+                        <th>Type</th>
+                        <th>Bounds / Choices</th>
+                        <th>Default</th>
+                        <th>GP Optimum</th>
+                        <th>Best Observed</th>
+                    </tr>
+                </thead>
+                <tbody id="bayes-params-body">
+                    <tr><td colspan="6" style="text-align:center; color: var(--color-font2);">Loading parameters...</td></tr>
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Interactive Kiudee-style Landscape Graphs -->
+    <div class="bayes-card mt-3">
+        <div class="bayes-card-header">
+            <div class="bayes-tabs">
+                <button type="button" class="bayes-tab active" data-tab="matrix" onclick="bayes_switch_tab('matrix')">Landscape Matrix (2D + 1D)</button>
+                <button type="button" class="bayes-tab" data-tab="slices" onclick="bayes_switch_tab('slices')">1D Parameter Slices</button>
+                <button type="button" class="bayes-tab" data-tab="convergence" onclick="bayes_switch_tab('convergence')">Convergence</button>
+            </div>
+            <div class="bayes-actions">
+                <button type="button" class="anchorbutton btn-blue bayes-btn-sm" onclick="bayes_download_png()">Download PNG</button>
+            </div>
+        </div>
+
+        <div id="bayes-empty-msg" class="bayes-empty" style="display:none;"></div>
+
+        <!-- Tab 1: 2D + 1D Corner Matrix -->
+        <div id="bayes-tab-matrix" class="bayes-tab-panel">
+            <div id="bayes-pair-picker" class="bayes-pair-picker" style="display:none;">
+                <span>Custom 2D Pair:</span>
+                <select id="bayes-pair-x"></select>
+                <span>vs</span>
+                <select id="bayes-pair-y"></select>
+                <button type="button" class="anchorbutton btn-blue bayes-btn-sm" onclick="bayes_fetch_custom_pair({{ workload.id }})">Plot Pair</button>
+            </div>
+            <div id="bayes-custom-pair-container" style="display:none; margin-bottom: 1rem;"></div>
+            <div id="bayes-matrix-wrap" class="bayes-matrix-wrap"></div>
+        </div>
+
+        <!-- Tab 2: 1D Slices -->
+        <div id="bayes-tab-slices" class="bayes-tab-panel" style="display:none;">
+            <div id="bayes-slices-grid" class="bayes-slices-grid"></div>
+        </div>
+
+        <!-- Tab 3: Convergence -->
+        <div id="bayes-tab-convergence" class="bayes-tab-panel" style="display:none;">
+            <div id="bayes-convergence-wrap" class="bayes-convergence-wrap"></div>
+        </div>
+
+        <div id="bayes-tooltip" class="bayes-tooltip"></div>
+    </div>
+
+    <!-- Evaluations History (fetched on demand) -->
+    <div class="bayes-card mt-3">
+        <div class="bayes-card-header">
+            <span class="bayes-title">Evaluations (Hexanomial)</span>
+            <button type="button" class="anchorbutton btn-blue bayes-btn-sm" onclick="fetch_bayes_evaluations({{ workload.id }})">Load Evaluations</button>
+        </div>
+        <div id="bayes-evals-wrap" style="display:none; overflow-x:auto;">
+            <table class="stripes wrappable">
+                <thead id="bayes-evals-head"></thead>
+                <tbody id="bayes-evals-body"></tbody>
+            </table>
+        </div>
+    </div>
+
+</div>

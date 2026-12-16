@@ -295,7 +295,7 @@ class Test(Model):
         return (self.games, self.wins, self.losses, self.draws)
 
     def workload_type_str(self):
-        return {'SPSA' : 'tune', 'DATAGEN' : 'datagen'}.get(self.test_mode, 'test')
+        return {'SPSA' : 'tune', 'BAYES' : 'tune', 'DATAGEN' : 'datagen'}.get(self.test_mode, 'test')
 
 class LogEvent(Model):
 
@@ -423,3 +423,78 @@ class EloHistory(Model):
 
     test   = OneToOneField(Test, on_delete=CASCADE, related_name='elo_history')
     points = JSONField(default=list, blank=True)
+
+class BayesRun(Model):
+
+    class AcqFunction(TextChoices):
+        PVRS = 'PVRS', 'PVRS'
+        EI   = 'EI'  , 'EI'
+        LCB  = 'LCB' , 'LCB'
+
+    class OutcomeModel(TextChoices):
+        HEXANOMIAL  = 'HEXANOMIAL' , 'HEXANOMIAL'
+        PENTANOMIAL = 'PENTANOMIAL', 'PENTANOMIAL'
+
+    tune = OneToOneField(Test, on_delete=CASCADE, related_name='bayes_run')
+
+    iterations       = IntegerField()
+    n_initial_points = IntegerField(default=10)
+    acq_function     = CharField(max_length=16, choices=AcqFunction.choices, default=AcqFunction.PVRS)
+    outcome_model    = CharField(max_length=16, choices=OutcomeModel.choices, default=OutcomeModel.HEXANOMIAL)
+    random_seed      = IntegerField(default=0)
+
+    dirty         = BooleanField(default=True)
+    model_summary = JSONField(default=dict, blank=True)
+    plot_data     = JSONField(default=dict, blank=True)
+
+class BayesParameter(Model):
+
+    class ParamType(TextChoices):
+        FLOAT       = 'float'      , 'float'
+        INT         = 'int'        , 'int'
+        CATEGORICAL = 'categorical', 'categorical'
+
+    class PriorType(TextChoices):
+        UNIFORM     = 'uniform'    , 'uniform'
+        LOG_UNIFORM = 'log-uniform', 'log-uniform'
+
+    bayes_run     = ForeignKey(BayesRun, on_delete=CASCADE, related_name='parameters')
+    name          = CharField(max_length=64)
+    index         = IntegerField()
+    param_type    = CharField(max_length=16, choices=ParamType.choices)
+    min_value     = FloatField(null=True, blank=True)
+    max_value     = FloatField(null=True, blank=True)
+    prior         = CharField(max_length=16, choices=PriorType.choices, default=PriorType.UNIFORM)
+    categories    = JSONField(default=list, blank=True)
+    default_value = CharField(max_length=64, blank=True, default='')
+
+class BayesEvaluation(Model):
+
+    class Status(TextChoices):
+        QUEUED    = 'QUEUED'   , 'QUEUED'
+        ASSIGNED  = 'ASSIGNED' , 'ASSIGNED'
+        COMPLETED = 'COMPLETED', 'COMPLETED'
+        ABANDONED = 'ABANDONED', 'ABANDONED'
+
+    bayes_run    = ForeignKey(BayesRun, on_delete=CASCADE, related_name='evaluations')
+    status       = CharField(max_length=16, choices=Status.choices, default=Status.QUEUED)
+    params       = JSONField(default=dict)
+    machine      = ForeignKey(Machine, on_delete=SET_NULL, null=True, blank=True)
+    assigned_at  = DateTimeField(null=True, blank=True)
+    completed_at = DateTimeField(null=True, blank=True)
+
+    # Exact hexanomial counts reconstructed from client trinomial + pentanomial
+    LL     = IntegerField(default=0)
+    LD     = IntegerField(default=0)
+    DD     = IntegerField(default=0)
+    WL     = IntegerField(default=0)
+    DW     = IntegerField(default=0)
+    WW     = IntegerField(default=0)
+
+    wins   = IntegerField(default=0)
+    draws  = IntegerField(default=0)
+    losses = IntegerField(default=0)
+    games  = IntegerField(default=0)
+
+    elo     = FloatField(null=True, blank=True)
+    elo_var = FloatField(null=True, blank=True)

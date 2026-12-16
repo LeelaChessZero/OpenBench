@@ -1,0 +1,162 @@
+.bayes-card {
+    box-sizing: border-box;
+    background-color: var(--color2);
+    border: 1px solid var(--color3);
+    border-radius: 4px;
+    padding: 0.75rem 0.9rem;
+    position: relative;
+}
+
+.bayes-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-bottom: 0.6rem;
+}
+
+.bayes-title {
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--color-font1);
+}
+
+.bayes-pill {
+    font-size: 0.8rem;
+    color: var(--color-font2);
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid var(--color3);
+    border-radius: 12px;
+    padding: 0.15rem 0.6rem;
+}
+
+.bayes-tabs {
+    display: flex;
+    gap: 0.35rem;
+    flex-wrap: wrap;
+}
+
+.bayes-tab {
+    background: transparent;
+    color: var(--color-font2);
+    border: 1px solid var(--color3);
+    border-radius: 4px;
+    padding: 0.3rem 0.7rem;
+    font-size: 0.82rem;
+    cursor: pointer;
+}
+
+.bayes-tab.active,
+.bayes-tab:hover {
+    color: var(--color-font1);
+    background: rgba(77, 163, 255, 0.16);
+    border-color: #4da3ff;
+}
+
+.bayes-btn-sm {
+    padding: 0.25rem 0.65rem !important;
+    font-size: 0.8rem !important;
+    height: auto !important;
+    line-height: 1.3 !important;
+}
+
+.bayes-empty {
+    padding: 1.5rem;
+    text-align: center;
+    color: var(--color-font2);
+    font-size: 0.9rem;
+}
+
+.bayes-pair-picker {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.75rem;
+    font-size: 0.82rem;
+    color: var(--color-font2);
+}
+
+.bayes-pair-picker select {
+    background: var(--color1);
+    color: var(--color-font1);
+    border: 1px solid var(--color3);
+    border-radius: 3px;
+    padding: 0.2rem 0.45rem;
+}
+
+.bayes-matrix-wrap {
+    overflow-x: auto;
+    display: flex;
+    align-items: flex-start;
+    gap: 1rem;
+}
+
+.bayes-matrix-grid {
+    display: grid;
+    gap: 6px;
+}
+
+.bayes-cell {
+    position: relative;
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid var(--color3);
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.bayes-cell-empty {
+    background: transparent;
+    border: none;
+}
+
+.bayes-colorbar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.75rem;
+    color: var(--color-font2);
+    min-width: 52px;
+}
+
+.bayes-slices-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+    gap: 0.85rem;
+}
+
+.bayes-slice-card {
+    background: rgba(0, 0, 0, 0.18);
+    border: 1px solid var(--color3);
+    border-radius: 4px;
+    padding: 0.45rem 0.55rem;
+}
+
+.bayes-convergence-wrap {
+    width: 100%;
+}
+
+.bayes-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+    user-select: none;
+}
+
+.bayes-tooltip {
+    position: fixed;
+    pointer-events: none;
+    display: none;
+    background-color: rgba(20, 22, 26, 0.96);
+    border: 1px solid var(--color3);
+    border-radius: 4px;
+    padding: 0.45rem 0.65rem;
+    font-size: 0.78rem;
+    line-height: 1.45;
+    color: var(--color-font1);
+    z-index: 9999;
+    box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55);
+    max-width: 320px;
+}
