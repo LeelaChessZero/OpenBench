@@ -50,7 +50,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 import bench
 import genfens
+import isa_detector
 import pgn_util
+import uarch_detector
 import utils
 
 ## Local imports from client are an exception
@@ -61,7 +63,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 47 # Client version to send to the Server
+CLIENT_VERSION   = 55 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -85,6 +87,8 @@ class Configuration:
         self.git_tokens     = {}
         self.cpu_flags      = []
         self.cpu_name       = ''
+        self.isa_name       = ''
+        self.uarch_name     = ''
         self.os_name        = platform.system()
         self.os_ver         = platform.release()
         self.python_ver     = platform.python_version()
@@ -92,6 +96,7 @@ class Configuration:
         self.logical_cores  = psutil.cpu_count(logical=True)
         self.physical_cores = psutil.cpu_count(logical=False)
         self.ram_total_mb   = psutil.virtual_memory().total // (1024 ** 2)
+        self.huge_pages     = 'UNKNOWN'
         self.machine_name   = 'None'
         self.machine_id     = 'None'
         self.secret_token   = 'None'
@@ -116,6 +121,8 @@ class Configuration:
         self.fleet       = args.fleet    if args.fleet    else False
         self.noisy       = args.noisy    if args.noisy    else False
         self.focus       = args.focus    if args.focus    else []
+        self.only        = args.only     if args.only     else []
+        self.cli_options = args.cli_options
 
     def check_requirements(self):
 
@@ -229,6 +236,32 @@ class Configuration:
         # Report the results of our search, including any "missing flags
         print ('Found   |', ' '.join(self.cpu_flags))
         print ('Missing |', ' '.join([x for x in desired if x not in actual]))
+
+    def determine_isa(self):
+
+        print('\nDetermining ISA...')
+
+        # Match the machine to a Stockfish-style ISA using our C++ compiler
+        self.isa_name = isa_detector.detect_isa(self.cxx_comp)
+        print('Found   | %s' % (self.isa_name))
+
+    def determine_uarch(self):
+
+        print('\nDetermining micro-architecture...')
+
+        # Match the machine to a micro-architecture using the CPU's family and model
+        self.uarch_name = uarch_detector.detect_uarch()
+        print('Found   | %s' % (self.uarch_name))
+
+    def determine_huge_pages(self):
+
+        # Linux reports e.g. "always [madvise] never", with the active mode bracketed
+        try:
+            with open('/sys/kernel/mm/transparent_hugepage/enabled') as fin:
+                match = re.search(r'\[(\w+)\]', fin.read())
+                self.huge_pages = match.group(1) if match else 'UNKNOWN'
+        except OSError:
+            self.huge_pages = 'UNKNOWN'
 
 class ServerReporter:
 
@@ -362,6 +395,22 @@ class ServerReporter:
         }
 
         return ServerReporter.report(config, 'clientHeartbeat', payload)
+
+    @staticmethod
+    def report_nps_stats(config, stats):
+
+        payload = {
+            'test_id'          : config.workload['test']['id'],
+            'result_id'        : config.workload['result']['id'],
+            'dev_nodes'        : int(stats['dev' ]['nodes'      ]),
+            'dev_time'         : int(stats['dev' ]['time'       ]),
+            'dev_time_scaled'  : int(stats['dev' ]['time_scaled']),
+            'base_nodes'       : int(stats['base']['nodes'      ]),
+            'base_time'        : int(stats['base']['time'       ]),
+            'base_time_scaled' : int(stats['base']['time_scaled']),
+        }
+
+        return ServerReporter.report(config, 'clientSubmitNPSStats', payload)
 
     @staticmethod
     def report_pgn(config, compressed_pgn_text):
@@ -1088,6 +1137,9 @@ def server_configure_worker(config):
     config.scan_for_compilers(data)      # Public engine build tools
     config.scan_for_private_tokens(data) # Private engine access tokens
     config.scan_for_cpu_flags(data)      # For executing binaries
+    config.determine_isa()               # Stockfish-style ISA of this machine
+    config.determine_uarch()             # Micro-architecture of this machine, e.g. zen4
+    config.determine_huge_pages()        # Transparent Huge Pages mode of this machine
     config.machine_id = None             # None, until registration occurs for a session
 
     system_info = {
@@ -1095,6 +1147,8 @@ def server_configure_worker(config):
         'tokens'         : config.git_tokens,     # Key: Engine, Value: True, for tokens we have
         'cpu_flags'      : config.cpu_flags,      # List of CPU flags found in the Client or Server
         'cpu_name'       : config.cpu_name,       # Raw CPU name as per py-cpuinfo
+        'isa_name'       : config.isa_name,       # Stockfish-style ISA, e.g. x86-64-avx2
+        'uarch_name'     : config.uarch_name,     # Micro-architecture, e.g. zen4, or Unknown
         'os_name'        : config.os_name,        # Should be Windows, Linux, or Darwin
         'os_ver'         : config.os_ver,         # Release version of the OS
         'python_ver'     : config.python_ver,     # Python version running the Client
@@ -1102,6 +1156,7 @@ def server_configure_worker(config):
         'logical_cores'  : config.logical_cores,  # Logical cores, to differentiate hyperthreads
         'physical_cores' : config.physical_cores, # Physical cores, to differentiate hyperthreads
         'ram_total_mb'   : config.ram_total_mb,   # Total RAM on the system, to avoid over assigning
+        'huge_pages'     : config.huge_pages,     # Transparent Huge Pages: always, madvise, never, or UNKNOWN
         'machine_id'     : config.machine_id,     # Assigned value, or None. Will be replaced if wrong
         'machine_name'   : config.identity,       # Optional pseudonym for the machine, otherwise None
         'concurrency'    : config.threads,        # Threads to use to play games
@@ -1109,6 +1164,8 @@ def server_configure_worker(config):
         'syzygy_max'     : config.syzygy_max,     # Whether or not the machine has Syzygy support
         'noisy'          : config.noisy,          # Whether our results are unstable for time-based workloads
         'focus'          : config.focus,          # List of engines we have a preference to help
+        'only'           : config.only,           # List of engines we are willing to help, exclusively
+        'cli_options'    : config.cli_options,    # Command line options except for credentials and server
         'cxx_comp'       : config.cxx_comp,       # C++ Compiler used to build Fastchess binaries
         'fastchess_ver'  : config.fastchess_ver,  # Fastchess Version, set during server_configure_fastchess()
         'client_ver'     : CLIENT_VERSION,        # Version of the Client, which the server may reject
@@ -1227,10 +1284,15 @@ def complete_workload(config):
             MatchRunner.kill_everything(dev_name, base_name)
             raise
 
+        pgn_files = [MatchRunner.pgn_name(config, timestamp, x) for x in range(runner_cnt)]
+
+        # Submit NPS stats
+        if config.workload['test']['type'] in ('SPRT', 'GAMES'):
+            ServerReporter.report_nps_stats(config, pgn_util.collect_nps_stats(pgn_files, scale_factor))
+
         # Upload the PGN if requested
         if config.workload['test']['upload_pgns'] != 'FALSE':
-            compact    = config.workload['test']['upload_pgns'] == 'COMPACT'
-            pgn_files  = [MatchRunner.pgn_name(config, timestamp, x) for x in range(runner_cnt)]
+            compact = config.workload['test']['upload_pgns'] == 'COMPACT'
             ServerReporter.report_pgn(config, pgn_util.compress_pgn_files(pgn_files, scale_factor, compact))
 
 def safe_download_network_weights(config, branch):
@@ -1407,12 +1469,16 @@ def reload_local_imports():
 
     import bench
     import genfens
+    import isa_detector
     import pgn_util
+    import uarch_detector
     import utils
 
     importlib.reload(bench)
     importlib.reload(genfens)
+    importlib.reload(isa_detector)
     importlib.reload(pgn_util)
+    importlib.reload(uarch_detector)
     importlib.reload(utils)
 
 def parse_arguments(client_args):
@@ -1431,12 +1497,28 @@ def parse_arguments(client_args):
     p.add_argument(      '--fleet'   , help='Fleet Mode'                  , action='store_true')
     p.add_argument(      '--noisy'   , help='Reject time-based workloads' , action='store_true')
     p.add_argument(      '--focus'   , help='Prefer certain engine(s)'    , nargs='+'          )
+    p.add_argument(      '--only'    , help='Only help certain engine(s)' , nargs='+'          )
 
     # Ignore unknown arguments ( from client )
-    worker_args, unknown = p.parse_known_args()
+    worker_args, unknown    = p.parse_known_args()
+    worker_args.cli_options = format_cli_options(worker_args)
 
     # Add the client args (Username, Password, and Server) to the worker args
     return argparse.Namespace(**{ **vars(client_args), **vars(worker_args) })
+
+def format_cli_options(worker_args):
+
+    options = []
+
+    for name, value in vars(worker_args).items():
+        if isinstance(value, list):
+            options.append('--%s %s' % (name, ' '.join(map(str, value))))
+        elif value is True:
+            options.append('--%s' % name)
+        elif value:
+            options.append('--%s %s' % (name, value))
+
+    return ' '.join(options)
 
 def run_openbench_worker(client_args):
 

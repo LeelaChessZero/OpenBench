@@ -5,8 +5,11 @@
 {% block scripts %}
 
     {{ config|json_script:"json-config" }}
+    {{ engine_configs|json_script:"json-engines" }}
     {{ networks|json_script:"json-networks" }}
     {{ profile.repos|json_script:"json-repos" }}
+    {{ isa_names|json_script:"json-isa-names" }}
+    {{ uarch_names|json_script:"json-uarch-names" }}
 
     <script src="{% static 'create_workload.js' %}?{{ static_version }}"></script>
     <script src="{% static 'default_text.js' %}?{{ static_version }}"></script>
@@ -15,8 +18,12 @@
         document.addEventListener(
             'DOMContentLoaded', function () {
                 change_engine('{{ profile.engine }}', 'dev', '{{workload}}');
+                apply_first_preset();
                 enforce_default_text('dev_repo', 'https://github.com/');
                 enforce_default_text('base_repo', 'https://github.com/');
+                init_collapsible_sections();
+                init_regex_selector('isa_regex', 'isa-options', 'json-isa-names');
+                init_regex_selector('uarch_regex', 'uarch-options', 'json-uarch-names');
             }, false
         );
     </script>
@@ -35,8 +42,8 @@
                 <div class="row">
                     <label for="dev_engine"> {{dev_text}} Engine </label>
                     <select id="dev_engine" name="dev_engine" onchange="change_engine(value, 'dev', '{{workload}}');">
-                        {% for engine in config.engines %}
-                            <option value="{{ engine }}">{{ engine }}</option>
+                        {% for engine in engines %}
+                            <option value="{{ engine.name }}">{{ engine.name }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -49,8 +56,8 @@
                     <div class="row">
                         <label for="base_engine"> Base Engine </label>
                         <select id="base_engine" name="base_engine" onchange="change_engine(value, 'base', '{{workload}}');">
-                            {% for engine in config.engines %}
-                                <option value="{{ engine }}">{{ engine }}</option>
+                            {% for engine in engines %}
+                                <option value="{{ engine.name }}">{{ engine.name }}</option>
                             {% endfor %}
                         </select>
                     </div>
@@ -73,10 +80,10 @@
 		    <select id="dev_network" name="dev_network" onchange="change_network(value, 'dev')"></select>
                 </div>
                 <div class="row">
-                    <label for="dev_options"> {{dev_text}} Options </label> <input id="dev_options" name="dev_options">
+                    <label for="dev_options"> {{dev_text}} Options </label> <input value="Threads=1 Hash=16" id="dev_options" name="dev_options">
                 </div>
                 <div class="row">
-                    <label for="dev_time_control"> {{dev_text}} Time </label> <input id="dev_time_control" name="dev_time_control">
+                    <label for="dev_time_control"> {{dev_text}} Time </label> <input value="10.0+0.1" id="dev_time_control" name="dev_time_control">
                 </div>
 
                 {% if workload == "TEST" or workload == "DATAGEN" %}
@@ -94,16 +101,10 @@
 			<select id="base_network" name="base_network" onchange="change_network(value, 'base');"></select>
                     </div>
                     <div class="row">
-                        <label for="base_options"> Base Options </label> <input id="base_options" name="base_options">
+                        <label for="base_options"> Base Options </label> <input value="Threads=1 Hash=16" id="base_options" name="base_options">
                     </div>
                     <div class="row">
-                        <label for="base_time_control" > Base Time </label> <input id="base_time_control" name="base_time_control">
-                    </div>
-
-                    <h3> Information </h3>
-
-                    <div class="row">
-                        <label for="info"> Info </label> <textarea id="info" name="info" rows="4"></textarea>
+                        <label for="base_time_control" > Base Time </label> <input value="10.0+0.1" id="base_time_control" name="base_time_control">
                     </div>
 
                 {% elif workload == "TUNE" %}
@@ -124,12 +125,6 @@
                             <option selected value="SINGLE"> Single </option>
                             <option value="MULTIPLE"> Multiple </option>
                         </select>
-                    </div>
-
-                    <h3> Information </h3>
-
-                    <div class="row">
-                        <label for="info"> Info </label> <textarea id="info" name="info" rows="4"></textarea>
                     </div>
 
                     <h3> SPSA Input </h3>
@@ -157,15 +152,15 @@
                     </div>
 
                     <div class="row">
-                        <label for="test_bounds"> Bounds </label> <input id="test_bounds" name="test_bounds">
+                        <label for="test_bounds"> Bounds </label> <input value="[0.00, 2.00]" id="test_bounds" name="test_bounds">
                     </div>
 
                     <div class="row">
-                        <label for="test_confidence"> Confidence </label> <input id="test_confidence" name="test_confidence">
+                        <label for="test_confidence"> Confidence </label> <input value="[0.05, 0.05]" id="test_confidence" name="test_confidence">
                     </div>
 
                     <div class="row">
-                        <label for="test_max_games"> Max Games </label> <input id="test_max_games" name="test_max_games">
+                        <label for="test_max_games"> Max Games </label> <input value="N/A" id="test_max_games" name="test_max_games">
                     </div>
 
                 {% elif workload == "TUNE" %}
@@ -193,7 +188,7 @@
                     <h3> Datagen Settings </h3>
 
                     <div class="row">
-                        <label for="datagen_max_games"> Max Games </label> <input id="datagen_max_games" name="datagen_max_games">
+                        <label for="datagen_max_games"> Max Games </label> <input value="16000" id="datagen_max_games" name="datagen_max_games">
                     </div>
 
                     <div class="row">
@@ -215,8 +210,8 @@
                 <div class="row">
                     <label for="book_name"> Opening Book </label> <select id="book_name" name="book_name">
                     <option selected value="NONE"> None </option>
-                    {% for name, data in config.books.items %}
-                        <option value="{{ name }}">{{ name }}</option>
+                    {% for book in books %}
+                        <option value="{{ book.name }}">{{ book.name }}</option>
                     {% endfor %}
                     </select>
                 </div>
@@ -245,7 +240,7 @@
 
                 {% if workload == "TEST" or workload == "DATAGEN" %}
                     <div class="row">
-                        <label for="workload_size"> Workload Size </label> <input id="workload_size" name="workload_size">
+                        <label for="workload_size"> Workload Size </label> <input value="16" id="workload_size" name="workload_size">
                     </div>
                 {% endif %}
 
@@ -261,7 +256,27 @@
                     </select>
                 </div>
 
-                <h3> Adjudication Settings </h3>
+                <h3> Information </h3>
+
+                <div class="row">
+                    <label for="info"> Info </label> <textarea id="info" name="info" rows="2"></textarea>
+                </div>
+
+                <h3 class="collapsible collapsed"> Machine Settings </h3>
+                <div class="row">
+                    <label for="isa_regex"> ISA </label> <input value="." data-default="." id="isa_regex" name="isa_regex">
+                </div>
+                <div class="row">
+                    <label></label> <div id="isa-options" class="regex-options"></div>
+                </div>
+                <div class="row">
+                    <label for="uarch_regex"> Microarch </label> <input value="." data-default="." id="uarch_regex" name="uarch_regex">
+                </div>
+                <div class="row">
+                    <label></label> <div id="uarch-options" class="regex-options"></div>
+                </div>
+
+                <h3 class="collapsible collapsed"> Adjudication Settings </h3>
                 <div class="row">
                     <label for="syzygy_adj"> Syzygy ADJ. </label>
                     <select id="syzygy_adj" name="syzygy_adj">
@@ -275,13 +290,13 @@
                     </select>
                 </div>
                 <div class="row">
-                    <label for="win_adj"> Win ADJ. </label> <input id="win_adj" name="win_adj">
+                    <label for="win_adj"> Win ADJ. </label> <input value="movecount=5 score=300" id="win_adj" name="win_adj">
                 </div>
                 <div class="row">
-                    <label for="draw_adj"> Draw ADJ. </label> <input id="draw_adj" name="draw_adj">
+                    <label for="draw_adj"> Draw ADJ. </label> <input value="movenumber=32 movecount=6 score=8" id="draw_adj" name="draw_adj">
                 </div>
 
-                <h3> Scaling Settings </h3>
+                <h3 class="collapsible collapsed"> Scaling Settings </h3>
                 <div class="row">
                     <label for="scale_method"> Scale Method </label>
                     <select id="scale_method" name="scale_method">
@@ -308,6 +323,7 @@
             <div id="test-mode-buttons">
                 <!-- Generated based on the selected Engine -->
             </div>
+            <div id="preset-edit-controls" class="preset-edit-controls"></div>
         </div>
     </div>
 
