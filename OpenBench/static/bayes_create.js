@@ -12,6 +12,9 @@ function toggle_tune_mode() {
     if (spsaRight) spsaRight.style.display = isBayes ? 'none' : '';
     if (bayesLeft) bayesLeft.style.display = isBayes ? '' : 'none';
     if (bayesRight) bayesRight.style.display = isBayes ? '' : 'none';
+
+    var submitBtn = document.querySelector('input[type="submit"][name="submit"]');
+    if (submitBtn) submitBtn.value = isBayes ? 'Create Bayesian Tune' : 'Create SPSA Tune';
 }
 
 function toggle_bayes_custom_base() {
