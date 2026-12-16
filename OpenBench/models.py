@@ -418,3 +418,8 @@ class SPSAParameter(Model):
 
     c_value   = FloatField() # Constants pre-computed for speed
     a_value   = FloatField()
+
+class EloHistory(Model):
+
+    test   = OneToOneField(Test, on_delete=CASCADE, related_name='elo_history')
+    points = JSONField(default=list, blank=True)
