@@ -11,6 +11,9 @@
     {% if type == "TEST" %}
         <link rel="stylesheet" href="{% static 'elo_graph.css' %}?{{ static_version }}">
         <script src="{% static 'elo_graph.js' %}?{{ static_version }}"></script>
+    {% elif is_bayes %}
+        <link rel="stylesheet" href="{% static 'bayes_graphs.css' %}?{{ static_version }}">
+        <script src="{% static 'bayes_graphs.js' %}?{{ static_version }}"></script>
     {% endif %}
 
     <script>
@@ -18,6 +21,8 @@
             fetch_summary({{workload.id}});
             {% if type == "TEST" %}
                 render_elo_graph({{elo_graph|safe}});
+            {% elif is_bayes %}
+                init_bayes_dashboard({{workload.id}});
             {% endif %}
         });
     </script>
@@ -46,8 +51,8 @@
             <tr><td class="td-label">{{dev_text}} Options</td><td class="engine-options">{{workload.dev_options}}</td></tr>
             <tr><td class="td-label">{{dev_text}} Time</td><td>{{workload.dev_time_control}}</td></tr>
 
-            <!-- All of the Base Engine information, which only exists for TESTs -->
-            {% if type == "TEST" or type == "DATAGEN" %}
+            <!-- All of the Base Engine information, which exists for TESTs, DATAGEN, or custom-Base BAYES -->
+            {% if type == "TEST" or type == "DATAGEN" or is_bayes and workload.dev_id != workload.base_id %}
                 <tr><td class="td-label">Base Source</td><td><a href="{{workload.base_repo}}">{{workload.base_repo}}</a></td></tr>
                 <tr><td class="td-label">Base Sha</td><td>{{workload.base.sha}}</td></tr>
                 <tr><td class="td-label">Base Branch</td><td class="branch_name">{{workload.base.name|prettyName}}</td></tr>
@@ -72,7 +77,13 @@
             <tr><td class="td-label">ISA Regex</td><td>{{workload.isa_regex}}</td></tr>
             <tr><td class="td-label">μ-arch Regex</td><td>{{workload.uarch_regex}}</td></tr>
 
-            {% if type == "TUNE" %}
+            {% if type == "TUNE" and is_bayes %}
+                <tr><td class="td-label">Tune Method</td><td>Bayesian Optimization ({{workload.bayes_run.acq_function}})</td></tr>
+                <tr><td class="td-label">Outcome Model</td><td>{{workload.bayes_run.outcome_model}}</td></tr>
+                <tr><td class="td-label">Initial Points</td><td>{{workload.bayes_run.n_initial_points}}</td></tr>
+                <tr><td class="td-label">Evaluations</td><td>{{workload.bayes_run.iterations}}</td></tr>
+                <tr><td class="td-label">Pairs Per Eval</td><td>{{workload.workload_size}}</td></tr>
+            {% elif type == "TUNE" %}
                 <tr><td class="td-label">Alpha</td><td>{{workload.spsa_run.alpha}}</td></tr>
                 <tr><td class="td-label">Gamma</td><td>{{workload.spsa_run.gamma}}</td></tr>
                 <tr><td class="td-label">A-Ratio</td><td>{{workload.spsa_run.a_ratio}}</td></tr>
@@ -151,15 +162,18 @@
             </div>
         {% endif %}
 
-        <!-- Copies Raw SPSA Input from /api/spsa/{{workload.id}}/inputs/ -->
-        {% if type == "TUNE" %}
+        <!-- Copy Tune Inputs & Optimal Outputs -->
+        {% if type == "TUNE" and is_bayes %}
+            <div class="anchor-container">
+                <a class="mt-1 anchorbutton btn-blue" onclick="copy_bayes_inputs({{workload.id}})">Copy BO Inputs</a>
+            </div>
+            <div class="anchor-container">
+                <a class="mt-1 anchorbutton btn-blue" onclick="copy_bayes_outputs({{workload.id}})">Copy Best Params</a>
+            </div>
+        {% elif type == "TUNE" %}
             <div class="anchor-container">
                 <a class="mt-1 anchorbutton btn-blue" onclick="copy_spsa_inputs({{workload.id}})">Copy SPSA Inputs</a>
             </div>
-        {% endif %}
-
-        <!-- Copies Optimal Values from /api/spsa/{{workload.id}}/outputs/ -->
-        {% if type == "TUNE" %}
             <div class="anchor-container">
                 <a class="mt-1 anchorbutton btn-blue" onclick="copy_spsa_outputs({{workload.id}})">Copy SPSA Outputs</a>
             </div>
@@ -222,8 +236,10 @@
 
     </div>
 
-    <!-- SPSA Paramater Summary, for Tunes -->
-    {% if type == "TUNE" %}
+    <!-- Tune Summary & Graphs -->
+    {% if type == "TUNE" and is_bayes %}
+        {% include "OpenBench/Blocks/bayes_workload.html" %}
+    {% elif type == "TUNE" %}
         <div id="parameters" class="w-100 mt-3" style="float:left;">
             <table class="stripes wrappable">
                 <thead>

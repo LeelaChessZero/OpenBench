@@ -1,0 +1,260 @@
+import math
+import random
+
+import numpy as np
+from django.contrib.auth.models import User
+from django.test import Client as DjangoClient
+from django.test import TestCase
+
+from OpenBench.bayes.optimizer import (
+    MAX_BAYES_PARAMS,
+    compute_model_and_plot_data,
+    format_bayes_inputs,
+    merge_uci_options,
+    parse_bayes_inputs,
+    suggest_next_points,
+)
+from OpenBench.bayes.stats import bayesian_elo_and_variance, reconstruct_hexanomial
+from OpenBench.bayes.watcher import process_bayes_run, serialize_param_specs
+from OpenBench.bayes.workloads import assign_bayes_workload, record_bayes_result
+from OpenBench.models import (
+    BayesEvaluation,
+    BayesParameter,
+    BayesRun,
+    Engine,
+    Machine,
+    Profile,
+    Test,
+)
+
+
+class BayesStatsTests(TestCase):
+
+    def test_reconstruct_hexanomial_randomized(self):
+        rng = random.Random(12345)
+        for _ in range(100):
+            LL = rng.randint(0, 30)
+            LD = rng.randint(0, 30)
+            DD = rng.randint(0, 50)
+            WL = rng.randint(0, 50)
+            DW = rng.randint(0, 30)
+            WW = rng.randint(0, 30)
+
+            losses = 2 * LL + LD + WL
+            draws = LD + 2 * DD + DW
+            wins = WL + DW + 2 * WW
+            M = DD + WL
+
+            got = reconstruct_hexanomial(losses, draws, wins, LL, LD, M, DW, WW)
+            self.assertEqual(got, (LL, LD, DD, WL, DW, WW))
+
+    def test_reconstruct_hexanomial_edges(self):
+        # All DD vs all WL with identical pentanomial M=20
+        self.assertEqual(reconstruct_hexanomial(0, 40, 0, 0, 0, 20, 0, 0), (0, 0, 20, 0, 0, 0))
+        self.assertEqual(reconstruct_hexanomial(20, 0, 20, 0, 0, 0, 20, 0)[:3], (0, 0, 0))
+        self.assertEqual(reconstruct_hexanomial(20, 0, 20, 0, 0, 20, 0, 0), (0, 0, 0, 20, 0, 0))
+
+    def test_bayesian_elo_and_variance(self):
+        # Extreme 100% wins and 100% losses remain finite with positive variance
+        elo_w, var_w = bayesian_elo_and_variance((0, 0, 0, 0, 0, 50), model='HEXANOMIAL')
+        elo_l, var_l = bayesian_elo_and_variance((50, 0, 0, 0, 0, 0), model='HEXANOMIAL')
+        self.assertTrue(math.isfinite(elo_w) and elo_w > 100.0 and var_w > 0)
+        self.assertTrue(math.isfinite(elo_l) and elo_l < -100.0 and var_l > 0)
+        self.assertAlmostEqual(elo_w, -elo_l, places=3)
+
+        # More pairs -> strictly smaller variance
+        _, var_small = bayesian_elo_and_variance((2, 4, 8, 2, 4, 2), model='HEXANOMIAL')
+        _, var_large = bayesian_elo_and_variance((20, 40, 80, 20, 40, 20), model='HEXANOMIAL')
+        self.assertLess(var_large, var_small)
+
+        # Pentanomial mode also works
+        elo_p, var_p = bayesian_elo_and_variance((5, 10, 20, 15, 10), model='PENTANOMIAL')
+        self.assertTrue(math.isfinite(elo_p) and elo_p > 0 and var_p > 0)
+
+
+class BayesOptimizerTests(TestCase):
+
+    def test_parse_and_format_inputs_and_cap(self):
+        raw = (
+            'CPuct, float, 0.5, 4.0, log-uniform, 1.745\n'
+            'FpuValue, float, 0.0, 1.0, uniform, 0.33\n'
+            'MaxCollisionEvents, int, 1, 128, log-uniform, 32\n'
+            'ScoreType, categorical, centipawn | win_percentage | Q, centipawn\n'
+        )
+        specs, errors = parse_bayes_inputs(raw)
+        self.assertEqual(errors, [])
+        self.assertEqual(len(specs), 4)
+        self.assertEqual(specs[0]['prior'], 'log-uniform')
+        self.assertEqual(specs[3]['categories'], ['centipawn', 'win_percentage', 'Q'])
+
+        roundtrip, rt_errors = parse_bayes_inputs(format_bayes_inputs(specs))
+        self.assertEqual(rt_errors, [])
+        self.assertEqual(len(roundtrip), 4)
+
+        # Exceeding 20-parameter cap is rejected
+        too_many = '\n'.join(f'P{i}, float, 0.0, 1.0' for i in range(MAX_BAYES_PARAMS + 1))
+        _, cap_errors = parse_bayes_inputs(too_many)
+        self.assertTrue(len(cap_errors) > 0)
+
+    def test_merge_uci_options(self):
+        merged = merge_uci_options('Threads=1 Hash=64 CPuct=1.0', {'CPuct': 2.5, 'FpuValue': 0.2})
+        self.assertIn('Threads=1', merged)
+        self.assertIn('Hash=64', merged)
+        self.assertIn('CPuct=2.5', merged)
+        self.assertNotIn('CPuct=1.0', merged)
+        self.assertIn('FpuValue=0.2', merged)
+
+    def test_pvrs_convergence_and_kriging_believer(self):
+        specs, errors = parse_bayes_inputs(
+            'x, float, 0.0, 10.0, uniform, 2.0\n'
+            'y, float, 1.0, 16.0, log-uniform, 2.0\n'
+            'mode, categorical, bad | good, bad\n'
+        )
+        self.assertEqual(errors, [])
+
+        rng = np.random.default_rng(7)
+
+        def noisy_elo(pt):
+            true_elo = (
+                40.0
+                - 1.8 * (pt['x'] - 6.5) ** 2
+                - 25.0 * (math.log(pt['y']) - math.log(4.0)) ** 2
+                + (20.0 if pt['mode'] == 'good' else 0.0)
+            )
+            return float(true_elo + rng.normal(0.0, 4.0)), 16.0
+
+        completed = []
+        for step in range(22):
+            pts = suggest_next_points(
+                specs, completed, [], n_needed=1, n_initial_points=8, acq_function='PVRS', seed=7
+            )
+            elo, var = noisy_elo(pts[0])
+            completed.append({
+                'params': pts[0], 'elo': elo, 'elo_var': var, 'games': 100,
+                'LL': 5, 'LD': 10, 'DD': 15, 'WL': 5, 'DW': 10, 'WW': 5,
+            })
+
+        summary, plot_data = compute_model_and_plot_data(specs, completed, seed=7)
+        self.assertTrue(summary['gp_ready'])
+        best = summary['best_gp']['params']
+        self.assertEqual(best['mode'], 'good')
+        self.assertAlmostEqual(best['x'], 6.5, delta=1.5)
+        self.assertTrue(2.0 <= best['y'] <= 8.0)
+        self.assertEqual(len(plot_data['slices_1d']), 3)
+        self.assertEqual(len(plot_data['grids_2d']), 1)
+
+        # Kriging Believer produces 4 distinct points for 4 concurrent workers
+        batch = suggest_next_points(
+            specs, completed, [], n_needed=4, n_initial_points=8, acq_function='PVRS', seed=7
+        )
+        self.assertEqual(len(batch), 4)
+        unique_pts = {tuple(sorted(p.items())) for p in batch}
+        self.assertGreaterEqual(len(unique_pts), 3)
+
+
+class BayesEndToEndWorkflowTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='tester', password='secret')
+        self.profile = Profile.objects.create(user=self.user, approver=True, enabled=True)
+        self.machine = Machine.objects.create(
+            user=self.user,
+            info={'concurrency': 1, 'sockets': 1, 'physical_cores': 4, 'osname': 'Linux'},
+        )
+        self.dev_eng = Engine.objects.create(name='dev-branch', source='https://api.github.com/repos/u/r/commits/aaa', sha='a' * 40, bench=1)
+        self.base_eng = Engine.objects.create(name='base-branch', source='https://api.github.com/repos/u/r/commits/bbb', sha='b' * 40, bench=1)
+
+        self.test_obj = Test.objects.create(
+            author='tester',
+            dev=self.dev_eng,
+            base=self.base_eng,
+            dev_engine='Lc0',
+            base_engine='Lc0',
+            dev_options='Threads=1 Hash=16 CPuct=1.0',
+            base_options='Threads=1 Hash=16 CPuct=1.745',
+            dev_time_control='10.0+0.1',
+            base_time_control='10.0+0.1',
+            workload_size=20,
+            test_mode='BAYES',
+            approved=True,
+        )
+        self.bayes_run = BayesRun.objects.create(
+            tune=self.test_obj,
+            iterations=10,
+            n_initial_points=4,
+            acq_function='PVRS',
+            outcome_model='HEXANOMIAL',
+            random_seed=42,
+        )
+        BayesParameter.objects.bulk_create([
+            BayesParameter(bayes_run=self.bayes_run, name='CPuct', index=0, param_type='float', min_value=0.5, max_value=4.0, prior='log-uniform', default_value='1.745'),
+            BayesParameter(bayes_run=self.bayes_run, name='FpuValue', index=1, param_type='float', min_value=0.0, max_value=1.0, prior='uniform', default_value='0.33'),
+        ])
+        self.machine.workload = self.test_obj.id
+        self.machine.save()
+
+    def test_zero_client_change_dispatch_ingest_watcher_and_api(self):
+        # Run 4 evaluations through the exact wire contract
+        for i in range(4):
+            workload = {
+                'test': {
+                    'id': self.test_obj.id,
+                    'type': 'BAYES',
+                    'dev': {'options': self.test_obj.dev_options},
+                    'base': {'options': self.test_obj.base_options},
+                },
+                'distribution': {'runner-count': 1, 'rounds-per-runner': 20},
+                'spsa': None,
+                'reporting_type': '',
+            }
+            assign_bayes_workload(self.test_obj, self.machine, workload)
+
+            # Verify wire compatibility with unmodified Client/worker.py
+            self.assertEqual(workload['test']['type'], 'SPSA')
+            self.assertEqual(workload['reporting_type'], 'BULK')
+            self.assertEqual(workload['spsa'], {})
+            self.assertEqual(workload['distribution']['runner-count'], 1)
+            self.assertIn('FpuValue=', workload['test']['dev']['options'])
+
+            # Submit results with distinct DD vs WL counts
+            LL, LD, DD, WL, DW, WW = 1, 2, 6, 3, 4 + i, 4
+            losses = 2 * LL + LD + WL
+            draws = LD + 2 * DD + DW
+            wins = WL + DW + 2 * WW
+            record_bayes_result(
+                self.test_obj, self.machine,
+                losses, draws, wins,
+                LL, LD, DD + WL, DW, WW,
+            )
+
+        self.assertEqual(
+            BayesEvaluation.objects.filter(bayes_run=self.bayes_run, status='COMPLETED').count(), 4
+        )
+        last_ev = BayesEvaluation.objects.filter(bayes_run=self.bayes_run, status='COMPLETED').order_by('-id').first()
+        self.assertEqual((last_ev.LL, last_ev.LD, last_ev.DD, last_ev.WL, last_ev.DW, last_ev.WW), (1, 2, 6, 3, 7, 4))
+
+        # Run BayesWatcher cycle -> populates model_summary, plot_data, and refills queue
+        did_work = process_bayes_run(self.bayes_run.id)
+        self.assertTrue(did_work)
+        self.bayes_run.refresh_from_db()
+        self.assertFalse(self.bayes_run.dirty)
+        self.assertTrue(self.bayes_run.model_summary.get('gp_ready'))
+        self.assertTrue(self.bayes_run.plot_data.get('gp_ready'))
+        self.assertGreater(
+            BayesEvaluation.objects.filter(bayes_run=self.bayes_run, status='QUEUED').count(), 0
+        )
+
+        # Verify API endpoints and workload page
+        client = DjangoClient()
+        for q in ('inputs', 'outputs', 'summary', 'plots', 'evaluations'):
+            resp = client.get(f'/api/bayes/{self.test_obj.id}/{q}/')
+            self.assertEqual(resp.status_code, 200, f'Failed on query={q}')
+
+        pair_resp = client.get(f'/api/bayes/{self.test_obj.id}/plots/?pair=0,1')
+        self.assertEqual(pair_resp.status_code, 200)
+        self.assertIn('grid', pair_resp.json())
+
+        page_resp = client.get(f'/tune/{self.test_obj.id}/')
+        self.assertEqual(page_resp.status_code, 200)
+        self.assertContains(page_resp, 'bayes-dashboard')
+        self.assertContains(page_resp, 'Copy Best Params')

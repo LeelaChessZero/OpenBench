@@ -57,7 +57,7 @@ def gitDiffLink(test):
     repo = OpenBench.utils.path_join(*test.dev.source.split('/')[:-2])
     repo = repo.replace('://api.github.com', '://github.com').replace('/repos/', '/')
 
-    if test.test_mode == 'SPSA':
+    if test.test_mode == 'SPSA' or (test.test_mode == 'BAYES' and test.dev_id == test.base_id):
         return OpenBench.utils.path_join(repo, 'compare', test.dev.sha[:8])
 
     return OpenBench.utils.path_join(repo, 'compare',
@@ -74,6 +74,21 @@ def shortStatBlock(test):
             'Tuning %d Parameters' % (spsa_run.parameters.count()),
             '%d/%d Iterations' % (test.games / (2 * spsa_run.pairs_per), spsa_run.iterations),
             '%d/%d Games Played' % (test.games, 2 * spsa_run.iterations * spsa_run.pairs_per)]
+
+    elif test.test_mode == 'BAYES':
+        bayes_run = test.bayes_run
+        completed = bayes_run.evaluations.filter(status='COMPLETED').count()
+        summary = bayes_run.model_summary or {}
+        best = summary.get('best_gp') or summary.get('best_observed')
+        best_line = (
+            'Best: %+.2f +- %.2f Elo' % (best['elo'], 1.96 * best['elo_std'])
+            if best else 'Best: N/A'
+        )
+        statlines = [
+            'BO Tuning %d Parameters (%s)' % (bayes_run.parameters.count(), bayes_run.acq_function),
+            '%d/%d Evaluations | %s' % (completed, bayes_run.iterations, best_line),
+            '%d/%d Games Played' % (test.games, 2 * bayes_run.iterations * test.workload_size),
+        ]
 
     elif test.test_mode == 'SPRT':
         llr_line = 'LLR: %0.2f (%0.2f, %0.2f) [%0.2f, %0.2f]' % (
@@ -180,6 +195,30 @@ def longStatBlockHTML(test):
     return mark_safe('\n'.join(lines))
 
 def shortStatBlockHTML(test):
+
+    if test.test_mode == 'BAYES':
+        bayes_run = test.bayes_run
+        completed = bayes_run.evaluations.filter(status='COMPLETED').count()
+        summary = bayes_run.model_summary or {}
+        best = summary.get('best_gp') or summary.get('best_observed')
+        best_html = (
+            _sb('sb-label', 'Best: ')
+          + _sb('sb-value', '%+.2f' % (best['elo']))
+          + _sb('sb-dim', ' ± ')
+          + _sb('sb-value', '%.2f' % (1.96 * best['elo_std']))
+          + _sb('sb-label', ' Elo')
+            if best else _sb('sb-dim', 'Best: N/A')
+        )
+        lines = [
+            _sb('sb-label', 'BO Tuning ') + _sb('sb-value', '%d' % (bayes_run.parameters.count()))
+          + _sb('sb-label', ' Parameters (') + _sb('sb-value', bayes_run.acq_function) + _sb('sb-label', ')'),
+            _sb('sb-value', '%d' % (completed)) + _sb('sb-dim', '/') + _sb('sb-value', '%d' % (bayes_run.iterations))
+          + _sb('sb-label', ' Evals  |  ') + best_html,
+            _sb('sb-value', '%d' % (test.games)) + _sb('sb-dim', '/')
+          + _sb('sb-value', '%d' % (2 * bayes_run.iterations * test.workload_size))
+          + _sb('sb-label', ' Games Played'),
+        ]
+        return mark_safe('\n'.join(lines))
 
     # Only tunes get the coloured treatment; anything else is the plain text
     if test.test_mode != 'SPSA':
@@ -335,7 +374,7 @@ def workload_url(workload):
         workload = OpenBench.models.Test.objects.get(id=workload)
 
     # Differentiate between Tunes, Datagen, and regular Tests
-    mapping = { 'SPSA' : 'tune', 'DATAGEN' : 'datagen' }
+    mapping = { 'SPSA' : 'tune', 'BAYES' : 'tune', 'DATAGEN' : 'datagen' }
     return '/%s/%d/' % (mapping.get(workload.test_mode, 'test'), workload.id)
 
 def workload_pretty_name(workload):
@@ -356,7 +395,7 @@ def git_diff_text(workload, N=24):
     dev_name = dev_name[:N] + '...' if len(dev_name) > N else dev_name
 
     # Tunes have the same dev and base, so only show the one branch
-    if workload.test_mode == 'SPSA':
+    if workload.test_mode == 'SPSA' or (workload.test_mode == 'BAYES' and workload.dev_id == workload.base_id):
         return dev_name
 
     base_name = workload.base.name

@@ -97,7 +97,7 @@ def tweak_workload(request, profile, workload):
     except: pass
 
     try: # Must be at least one. Cannot be changed for Tuning workloads
-        if workload.test_mode != 'SPSA':
+        if workload.test_mode not in ('SPSA', 'BAYES'):
             workload.workload_size = max(1, int(request.POST['workload_size']))
     except: pass
 

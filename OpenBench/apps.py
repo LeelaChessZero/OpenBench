@@ -72,13 +72,18 @@ class OpenBenchConfig(django.apps.AppConfig):
             if config.OPENBENCH_CONFIG is None:
                 config.OPENBENCH_CONFIG = config.create_openbench_config()
 
-        # HACK: Simple management commands should not be spawning the PGNWatcher
+        # Enable SQLite WAL + busy_timeout (no-op on PostgreSQL)
+        from OpenBench.bayes.sqlite_wal import register_sqlite_wal
+        register_sqlite_wal()
+
+        # HACK: Simple management commands should not be spawning background watchers
         if os.path.basename(sys.argv[0]) == 'manage.py' and sys.argv[1:2] != ['runserver']:
             return
 
-        # Attempt to spawn the PGN Watcher, globally once
+        # Attempt to spawn the PGN Watcher and Bayes Watcher, globally once
 
         from OpenBench.pgn_watcher import PGNWatcher
+        from OpenBench.bayes.watcher import BayesWatcher
 
         # Result of fopen(LOCKFILE_PATH) after obtaining the lock, otherwise None
         self.lockfile = acquire_watcher_lockfile()
@@ -90,6 +95,12 @@ class OpenBenchConfig(django.apps.AppConfig):
             self.pgn_watcher = PGNWatcher(self.stop_pgn_watcher, daemon=True)
             self.pgn_watcher.start()
 
+            # Start the Bayesian Optimization Watcher (runs under uWSGI & runserver)
+            if not os.environ.get('OPENBENCH_DISABLE_BAYES_WATCHER'):
+                self.stop_bayes_watcher = threading.Event()
+                self.bayes_watcher = BayesWatcher(self.stop_bayes_watcher, daemon=True)
+                self.bayes_watcher.start()
+
             # We expect a nice sys.exit(0) to allow our atexit to execute
             atexit.register(self.shutdown)
 
@@ -99,6 +110,11 @@ class OpenBenchConfig(django.apps.AppConfig):
         if hasattr(self, 'pgn_watcher') and self.pgn_watcher.is_alive():
             self.stop_pgn_watcher.set()
             self.pgn_watcher.join()
+
+        # Signal the Bayes Watcher to shutdown
+        if hasattr(self, 'bayes_watcher') and self.bayes_watcher.is_alive():
+            self.stop_bayes_watcher.set()
+            self.bayes_watcher.join()
 
         # Cleanup Lockfile if we hold it
         if self.lockfile:

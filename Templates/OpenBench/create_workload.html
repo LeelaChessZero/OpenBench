@@ -13,6 +13,9 @@
 
     <script src="{% static 'create_workload.js' %}?{{ static_version }}"></script>
     <script src="{% static 'default_text.js' %}?{{ static_version }}"></script>
+    {% if workload == "TUNE" %}
+        <script src="{% static 'bayes_create.js' %}?{{ static_version }}"></script>
+    {% endif %}
 
     <script>
         document.addEventListener(
@@ -109,6 +112,9 @@
 
                 {% elif workload == "TUNE" %}
 
+                    {% include "OpenBench/Blocks/bayes_create_left.html" %}
+
+                    <div id="spsa-left-section">
                     <h3> SPSA Methodologies </h3>
 
                     <div class="row">
@@ -131,6 +137,7 @@
 
                     <div class="row">
                         <textarea style="margin-left:24px" id="spsa_inputs" name="spsa_inputs" rows=9></textarea>
+                    </div>
                     </div>
 
                 {% endif %}
@@ -165,6 +172,7 @@
 
                 {% elif workload == "TUNE" %}
 
+                    <div id="spsa-right-section">
                     <h3> SPSA Settings </h3>
 
                     <div class="row">
@@ -182,6 +190,9 @@
                     <div class="row">
                         <label for="spsa_pairs_per"> Pairs-Per </label> <input value="8" id="spsa_pairs_per" name="spsa_pairs_per">
                     </div>
+                    </div>
+
+                    {% include "OpenBench/Blocks/bayes_create_right.html" %}
 
                 {% elif workload == "DATAGEN" %}
 

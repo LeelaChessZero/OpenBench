@@ -21,6 +21,7 @@
 from django.urls import path, re_path
 
 from OpenBench import views
+from OpenBench.bayes import views as bayes_views
 
 urlpatterns = [
 
@@ -97,6 +98,7 @@ urlpatterns = [
     path(r'api/buildinfo/', views.api_build_info),
     path(r'api/pgns/<int:pgn_id>/', views.api_pgns),
     path(r'api/spsa/<int:workload_id>/<str:query>/', views.api_spsa),
+    path(r'api/bayes/<int:workload_id>/<str:query>/', bayes_views.api_bayes),
     path(r'api/workload/<int:workload_id>/<str:query>/', views.api_workload),
 
     # Redirect anything else to the Index

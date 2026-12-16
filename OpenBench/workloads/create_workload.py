@@ -203,6 +203,10 @@ def create_new_test(request):
 
 def create_new_tune(request):
 
+    if request.POST.get('tune_mode') == 'BAYES':
+        from OpenBench.bayes.workloads import create_bayes_tune
+        return create_bayes_tune(request)
+
     # Collects erros, and collects all data from the Github API
     errors, dev_info = verify_workload(request, 'TUNE')
 

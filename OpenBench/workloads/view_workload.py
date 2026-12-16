@@ -57,7 +57,8 @@ def view_workload(request, workload, workload_type):
 
     if workload_type == 'TUNE':
         data['type'] = workload_type
-        data['dev_text'] = ''
+        data['is_bayes'] = workload.test_mode == 'BAYES'
+        data['dev_text'] = 'Dev' if (data['is_bayes'] and workload.dev_id != workload.base_id) else ''
 
     if workload_type == 'DATAGEN':
         data['type'] = workload_type
