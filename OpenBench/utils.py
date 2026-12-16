@@ -42,6 +42,7 @@ from OpenSite.settings import MEDIA_ROOT, PROJECT_PATH
 from OpenBench.config import OPENBENCH_CONFIG
 from OpenBench.presets import PRESET_TYPES, verify_engine_presets
 from OpenBench.models import *
+from OpenBench.elo_graph import record_elo_point
 from OpenBench.stats import TrinomialSPRT, PentanomialSPRT
 
 import OpenBench.views
@@ -625,6 +626,7 @@ def update_test(request, machine):
             test.passed = test.finished = test.games >= test.max_games
 
         test.save()
+        record_elo_point(test)
 
         # Update Result object; No risk from concurrent access
         Result.objects.filter(id=result_id).update(

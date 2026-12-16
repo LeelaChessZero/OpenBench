@@ -26,6 +26,7 @@
 # A Workload can be a "DATAGEN", which is a Data Generation session
 
 import datetime
+import json
 
 from collections import defaultdict
 
@@ -34,6 +35,7 @@ from django.utils import timezone
 
 import OpenBench.views
 import OpenBench.stats
+from OpenBench.elo_graph import get_elo_graph_data
 from OpenBench.models import *
 
 def view_workload(request, workload, workload_type):
@@ -51,6 +53,7 @@ def view_workload(request, workload, workload_type):
     if workload_type == 'TEST':
         data['type']= workload_type
         data['dev_text'] = 'Dev'
+        data['elo_graph'] = json.dumps(get_elo_graph_data(workload))
 
     if workload_type == 'TUNE':
         data['type'] = workload_type
