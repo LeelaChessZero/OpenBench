@@ -11,7 +11,7 @@
 
     <script>
         document.addEventListener('DOMContentLoaded', function() {
-            populate_results({{results|safe}});
+            fetch_summary({{workload.id}});
         });
     </script>
 
@@ -20,6 +20,9 @@
 {% block content %}
 
     <div class="workload-container">
+
+    <!-- Config panel and actions share one non-wrapping row -->
+    <div class="workload-top">
 
     <div id="config" style="display: block; overflow-x: auto;">
         <table class="test-config left-align wrappable" style="table-layout: auto; width: 100%;">
@@ -59,6 +62,8 @@
             <tr><td class="td-label">Win ADJ.</td><td>{{workload.win_adj}}</td></tr>
             <tr><td class="td-label">Draw ADJ.</td><td>{{workload.draw_adj}}</td></tr>
             <tr><td class="td-label">Scaling</td><td>{{workload.scale_method}} {{workload.scale_nps}} NPS</td></tr>
+            <tr><td class="td-label">ISA Regex</td><td>{{workload.isa_regex}}</td></tr>
+            <tr><td class="td-label">μ-arch Regex</td><td>{{workload.uarch_regex}}</td></tr>
 
             {% if type == "TUNE" %}
                 <tr><td class="td-label">Alpha</td><td>{{workload.spsa_run.alpha}}</td></tr>
@@ -85,7 +90,7 @@
             <!-- Approve Button: For Admins, or Cross-approvers -->
             {% if not workload.approved and profile.approver and profile.user.username != workload.author %}
                 <a class="anchorbutton btn-blue" href="/{{type|lower}}/{{workload.id}}/APPROVE">Approve</a>
-            {% elif not workload.approved and request.user.is_superuser %}
+            {% elif not workload.approved and profile.superuser %}
                 <a class="anchorbutton btn-blue" href="/{{type|lower}}/{{workload.id}}/APPROVE">Approve</a>
             {% else %}
                 <a class="anchorbutton btn-disabled">Approve</a>
@@ -153,13 +158,20 @@
             </div>
         {% endif %}
 
+        <!-- Copies a per CPU / ISA / UARCH speed report, from /api/workload/{{workload.id}}/summary/ -->
+        {% if type == "TEST" or type == "DATAGEN" %}
+            <div class="anchor-container">
+                <a class="mt-1 anchorbutton btn-blue" onclick="copy_speed_report({{workload.id}})">Copy Speed Report</a>
+            </div>
+        {% endif %}
+
         <!-- Elo, (SPRT/LRR if SPRT, otherwise CONF), Games -->
         {% if type == "TEST" %}
-            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlock|linebreaksbr}}</pre>
+            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlockHTML}}</pre>
         {% elif type == "TUNE" %}
-            <pre class="long-statblock" id="long-statblock">{{workload|shortStatBlock|linebreaksbr}}</pre>
+            <pre class="long-statblock" id="long-statblock">{{workload|shortStatBlockHTML}}</pre>
         {% elif type == "DATAGEN" %}
-            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlock|linebreaksbr}}</pre>
+            <pre class="long-statblock" id="long-statblock">{{workload|longStatBlockHTML}}</pre>
         {% endif %}
 
         <!-- Forum to modify the Priority, Throughput, or (Tests only) Workload Size -->
@@ -201,6 +213,8 @@
         </form>
     </div>
 
+    </div>
+
     <!-- SPSA Paramater Summary, for Tunes -->
     {% if type == "TUNE" %}
         <div id="parameters" class="w-100 mt-3" style="float:left;">
@@ -232,16 +246,17 @@
         </div>
     {% endif %}
 
+    <!-- Aggregate pentanomial summary; fetched automatically on page load -->
+    <div id="summary-container" class="w-100 mt-3" style="float:left;"></div>
+
     <div id="results" class="w-100 mt-3" style="float:left;">
         <table class="stripes wrappable">
             <tr class="table-header">
                 <th>#</th>
                 <th>User</th>
-                <th>Updated</th>
                 <th style="width: 45px">Games</th>
-                <th style="width: 45px">Won</th>
-                <th style="width: 45px">Lost</th>
-                <th style="width: 45px">Drawn</th>
+                <th>Penta</th>
+                <th style="width: 45px">Pairs</th>
                 <th style="width: 45px">Time</th>
                 <th style="width: 45px">Crash</th>
             </tr>
@@ -251,10 +266,8 @@
             </tbody>
         </table>
 
-        <!-- Results were not provided, but we can fetch them on demand -->
-        {% if results_truncated %}
-            <button class="w-100 mt-1 anchorbutton btn-blue" type="submit" onclick="fetch_results({{workload.id}})">Fetch Results</button>
-        {% endif %}
+        <!-- Individual per-machine results are only ever fetched on demand -->
+        <button class="w-100 mt-1 anchorbutton btn-blue" type="submit" onclick="fetch_results({{workload.id}})">Fetch Individual Results</button>
     </div>
 
     </div>

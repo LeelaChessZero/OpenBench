@@ -18,7 +18,7 @@
 #                                                                             #
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
-import csv, io, os, json, secrets
+import csv, io, os, re, json, secrets
 
 import django.http
 import django.shortcuts
@@ -26,6 +26,7 @@ import django.contrib.auth
 
 import OpenBench.config
 import OpenBench.model_utils
+import OpenBench.presets
 import OpenBench.spsa_utils
 import OpenBench.utils
 
@@ -33,9 +34,9 @@ from OpenBench.workloads.create_workload import create_workload
 from OpenBench.workloads.get_workload import get_workload
 from OpenBench.workloads.modify_workload import modify_workload
 from OpenBench.workloads.verify_workload import verify_workload
-from OpenBench.workloads.view_workload import view_workload, fetch_results
+from OpenBench.workloads.view_workload import view_workload, fetch_results, fetch_result_summaries
 
-from OpenBench.config import OPENBENCH_CONFIG, OPENBENCH_CONFIG_CHECKSUM, OPENBENCH_STATIC_VERSION
+from OpenBench.config import OPENBENCH_CONFIG, OPENBENCH_STATIC_VERSION
 from OpenSite.settings import PROJECT_PATH
 
 from OpenBench.models import *
@@ -44,13 +45,11 @@ from OpenSite.settings import MEDIA_ROOT
 
 from django.db import transaction
 from django.db.models import F, Q
-from django.http import HttpResponse, JsonResponse, FileResponse
+from django.http import HttpResponse, JsonResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.core.files.storage import FileSystemStorage
 from django.core.files.base import ContentFile
 from django.utils import timezone
-
-from wsgiref.util import FileWrapper
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 #                              GENERAL UTILITIES                              #
@@ -71,6 +70,10 @@ def render(request, template, content={}, always_allow=False, error=None, warnin
     data = content.copy()
     data.update({ 'config' : OPENBENCH_CONFIG })
     data.update({ 'static_version' : OPENBENCH_STATIC_VERSION })
+
+    # Every page lists the Engines in the sidebar. Lazy, so pages that do not
+    # reference it in their Template never execute the query.
+    data.setdefault('engines', EngineConfig.objects.filter(enabled=True).order_by('name'))
 
     if OPENBENCH_CONFIG['require_login_to_view']:
         if not request.user.is_authenticated and not always_allow:
@@ -312,8 +315,11 @@ def search(request):
     # Search uses GET so the parameters live in the URL and can be shared.
     # With no parameters at all, simply present the empty search form.
 
+    # Disabled Books are still offered, so older Workloads remain searchable
+    books = Book.objects.all().order_by('name')
+
     if not (params := request.GET):
-        return render(request, 'search.html', {})
+        return render(request, 'search.html', { 'books' : books })
 
     tests  = Test.objects.all()
 
@@ -439,7 +445,8 @@ def search(request):
     }
 
     error = 'No matching tests found' if not len(filtered) else None
-    return render(request, 'search.html', { 'tests' : reversed(filtered), 'form' : form }, error=error)
+    data  = { 'tests' : reversed(filtered), 'form' : form, 'books' : books }
+    return render(request, 'search.html', data, error=error)
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 #                           GENERAL DATA TABLE VIEWS                          #
@@ -522,7 +529,7 @@ def networks(request, engine=None, action=None, name=None, client=False):
     # Without an identifier and a valid action, all we can do is view the list
     if not name or action.upper() not in ['UPLOAD', 'DEFAULT', 'DELETE', 'DOWNLOAD', 'EDIT']:
         networks = Network.objects.all()
-        if engine and engine in OPENBENCH_CONFIG['engines'].keys():
+        if engine and EngineConfig.objects.filter(name=engine).exists():
             networks = networks.filter(engine=engine)
         return render(request, 'networks.html', { 'networks' : list(networks.order_by('-id').values()) })
 
@@ -568,6 +575,106 @@ def network_form(request):
         return render(request, 'uploadnet.html', {})
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+#                          CONFIGURATION MANAGEMENT                           #
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
+
+# Everything under /manage/ may be viewed by anyone. Only those with manage
+# permissions may make changes, which is enforced here, as well as visually
+# within the Templates, by way of the can_manage flag.
+
+def has_manage_permissions(request):
+    profile = Profile.objects.filter(user=request.user).first() if request.user.is_authenticated else None
+    return bool(profile and profile.superuser)
+
+def manage(request):
+    return redirect(request, '/manage/books/')
+
+def manage_books(request, name=None, action=None):
+
+    can_manage = has_manage_permissions(request)
+
+    # Without a name, all we can do is view the list of Books. The list also
+    # carries the creation form, which posts back to <new name>/create/
+    if not name:
+        data = { 'books' : Book.objects.order_by('name'), 'can_manage' : can_manage }
+        return render(request, 'manage_books.html', data)
+
+    # Creating is the only action for a Book that does not exist yet
+    if action and action.upper() == 'CREATE':
+        if not can_manage:
+            return redirect(request, '/manage/books/', error='You may not create Books')
+        return OpenBench.utils.book_create(request, name)
+
+    if not (book := Book.objects.filter(name=name).first()):
+        return redirect(request, '/manage/books/', error='No such Book exists')
+
+    # Anyone may view a single Book, but only Managers may change one
+    if not action:
+        return render(request, 'manage_book.html', { 'book' : book, 'can_manage' : can_manage })
+
+    if not can_manage:
+        return redirect(request, '/manage/books/', error='You may not modify Books')
+
+    # Push off all the actual effort to OpenBench.utils for all actions
+    actions = {
+        'EDIT'   : OpenBench.utils.book_edit,
+        'DELETE' : OpenBench.utils.book_delete,
+    }
+
+    if action.upper() not in actions:
+        return redirect(request, '/manage/books/', error='Unknown action for a Book')
+
+    return actions[action.upper()](request, book)
+
+def manage_engines(request, name=None, action=None):
+
+    can_manage = has_manage_permissions(request)
+
+    # Without a name, all we can do is view the list of Engines. The list also
+    # carries the creation form, which posts back to <new name>/create/
+    if not name:
+        data = { 'configs' : EngineConfig.objects.order_by('name'), 'can_manage' : can_manage }
+        return render(request, 'manage_engines.html', data)
+
+    # Creating is the only action for an Engine that does not exist yet
+    if action and action.upper() == 'CREATE':
+        if not can_manage:
+            return redirect(request, '/manage/engines/', error='You may not modify Engines')
+        return OpenBench.utils.engine_create(request, name)
+
+    if not (config := EngineConfig.objects.filter(name=name).first()):
+        return redirect(request, '/manage/engines/', error='No such Engine exists')
+
+    # Anyone may view a single Engine, but only Managers may change one
+    if not action:
+
+        # Managers see every preset, since saving the form replaces them all
+        shown_presets = config.presets if can_manage else OpenBench.presets.visible_presets(
+            config.presets, request.user.id if request.user.is_authenticated else None)
+
+        data = {
+            'engine_config'     : config,
+            'can_manage'        : can_manage,
+            'presets'           : json.dumps(shown_presets, indent=4),
+            'users'             : User.objects.order_by('username'),
+        }
+        return render(request, 'manage_engine.html', data)
+
+    if not can_manage:
+        return redirect(request, '/manage/engines/', error='You may not modify Engines')
+
+    # Push off all the actual effort to OpenBench.utils for all actions
+    actions = {
+        'EDIT'   : OpenBench.utils.engine_edit,
+        'DELETE' : OpenBench.utils.engine_delete,
+    }
+
+    if action.upper() not in actions:
+        return redirect(request, '/manage/engines/', error='Unknown action for an Engine')
+
+    return actions[action.upper()](request, config)
+
+# # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 #                             OPENBENCH SCRIPTING                             #
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 
@@ -602,7 +709,7 @@ def verify_worker(function):
             return JsonResponse({ 'error' : 'Bad Client Version: Expected %d' % (expected_ver)})
 
         # Prompt the worker to soft-restart if its config is out of date
-        if machine.info.get('OPENBENCH_CONFIG_CHECKSUM') != OPENBENCH_CONFIG_CHECKSUM:
+        if machine.info.get('OPENBENCH_CONFIG_CHECKSUM') != ServerState.checksum():
             return JsonResponse({ 'error' : 'Bad Client Version: Server Configuration Changed' })
 
         # Use the secret token as our soft verification
@@ -616,12 +723,6 @@ def verify_worker(function):
 
 @csrf_exempt
 def client_version_ref(request):
-
-    # Verify the User's credentials
-    try: user = authenticate(request, True)
-    except UnableToAuthenticate:
-        return JsonResponse({ 'error' : 'Bad Credentials' })
-
     # Enough information to download the right Client
     return JsonResponse({
         'client_version'  : OPENBENCH_CONFIG['client_version' ],
@@ -631,11 +732,6 @@ def client_version_ref(request):
 
 @csrf_exempt
 def client_match_runner_version_ref(request):
-
-    # Verify the User's credentials
-    try: user = authenticate(request, True)
-    except UnableToAuthenticate:
-        return JsonResponse({ 'error' : 'Bad Credentials' })
 
     # Enough information to build the right Fastchess version
     return JsonResponse({
@@ -651,9 +747,8 @@ def client_get_build_info(request):
     ## Toss in a private flag as well to indicate the need for Github Tokens.
 
     data = {}
-    for engine, config in OPENBENCH_CONFIG['engines'].items():
-        data[engine] = config['build'].copy()
-        data[engine]['private'] = config['private']
+    for config in EngineConfig.objects.all():
+        data[config.name] = { **config.build(), 'private' : config.private }
     return JsonResponse(data)
 
 @csrf_exempt
@@ -679,30 +774,32 @@ def client_worker_info(request):
     machine.secret = secrets.token_hex(32)
 
     # Note the Config checksum at the time of init, in case it changes
-    machine.info['OPENBENCH_CONFIG_CHECKSUM'] = OPENBENCH_CONFIG_CHECKSUM
+    machine.info['OPENBENCH_CONFIG_CHECKSUM'] = ServerState.checksum()
 
     # Tag engines that the Machine can build and/or run with binaries
     machine.info['supported'] = []
-    for engine, data in OPENBENCH_CONFIG['engines'].items():
+    for config in EngineConfig.objects.all():
+
+        build = config.build()
 
         # Must have all CPU flags, for both Public and Private engines
-        if any([flag not in machine.info['cpu_flags'] for flag in data['build']['cpuflags']]):
+        if any([flag not in machine.info['cpu_flags'] for flag in build['cpuflags']]):
             continue
 
         # Private engines must have, or think they have, a Git Token
-        if data['private'] and engine not in machine.info['tokens'].keys():
+        if config.private and config.name not in machine.info['tokens'].keys():
             continue
 
         # Public engines must have a compiler of a sufficient version
-        if not data['private'] and engine not in machine.info['compilers'].keys():
+        if not config.private and config.name not in machine.info['compilers'].keys():
             continue
 
         # Must match the Operating Systems supported by the engine
-        if machine.info['os_name'] not in data['build']['systems']:
+        if machine.info['os_name'] not in build['systems']:
             continue
 
         # All requirements are met, and this Machine can play with the given engine
-        machine.info['supported'].append(engine)
+        machine.info['supported'].append(config.name)
 
     # Finish up
     machine.save()
@@ -747,7 +844,7 @@ def client_submit_nps(request, machine):
     machine.mnps      = float(request.POST['nps'     ]) / 1e6;
     machine.dev_mnps  = float(request.POST['dev_nps' ]) / 1e6;
     machine.base_mnps = float(request.POST['base_nps']) / 1e6;
-    machine.save()
+    machine.save(update_fields=['mnps', 'dev_mnps', 'base_mnps', 'updated'])
 
     # Pass back an empty JSON response
     return JsonResponse({})
@@ -787,11 +884,31 @@ def client_submit_results(request, machine):
 def client_heartbeat(request, machine):
 
     # Force a refresh of the updated timestamp
-    machine.save()
+    machine.save(update_fields=['updated'])
 
     # Include a 'stop' header iff the test was finished
-    test = Test.objects.get(id=int(request.POST['test_id']))
-    return JsonResponse([{}, { 'stop' : True }][test.finished])
+    finished = Test.objects.filter(id=int(request.POST['test_id'])).values_list('finished', flat=True).first()
+
+    return JsonResponse([{}, { 'stop' : True }][bool(finished)])
+
+@csrf_exempt
+@verify_worker
+def client_submit_nps_stats(request, _):
+
+    result_id = int(request.POST['result_id'])
+
+    # No risk from concurrent access
+    Result.objects.filter(id=result_id).update(
+        dev_nodes        = F('dev_nodes'       ) + int(request.POST['dev_nodes'       ]),
+        dev_time         = F('dev_time'        ) + int(request.POST['dev_time'        ]),
+        dev_time_scaled  = F('dev_time_scaled' ) + int(request.POST['dev_time_scaled' ]),
+        base_nodes       = F('base_nodes'      ) + int(request.POST['base_nodes'      ]),
+        base_time        = F('base_time'       ) + int(request.POST['base_time'       ]),
+        base_time_scaled = F('base_time_scaled') + int(request.POST['base_time_scaled']),
+        updated          = timezone.now(),
+    )
+
+    return JsonResponse({})
 
 @csrf_exempt
 @verify_worker
@@ -851,14 +968,52 @@ def api_configs(request, engine=None):
         return api_response({ 'error' : 'API requires authentication for this server' })
 
     if engine == None:
-        engines = list(OPENBENCH_CONFIG['engines'].keys())
-        books   = OPENBENCH_CONFIG['books']
+        engines = list(EngineConfig.objects.filter(enabled=True).order_by('name').values_list('name', flat=True))
+        books   = {
+            book.name : { 'sha' : book.sha, 'source' : book.source }
+            for book in Book.objects.filter(enabled=True).order_by('name')
+        }
         return api_response({ 'engines' : engines, 'books' : books })
 
-    if engine in OPENBENCH_CONFIG['engines'].keys():
-        return api_response(OPENBENCH_CONFIG['engines'][engine])
+    if (config := EngineConfig.objects.filter(name=engine).first()):
+        user_id = request.user.id if request.user.is_authenticated else None
+        return api_response(OpenBench.model_utils.engine_config_to_dict(config, user_id))
 
     return api_response({ 'error' : 'Engine not found. Check /api/config/ for a full list' })
+
+@csrf_exempt
+def api_presets(request, engine, preset_type=None, action=None):
+
+    # GET  api/presets/<engine>/                 -> every type of preset, in order
+    # GET  api/presets/<engine>/<type>/          -> just the one type
+    # POST api/presets/<engine>/<type>/          -> save a preset
+    # POST api/presets/<engine>/<type>/order/    -> reorder and delete presets
+    #
+    # The <type> is one of test, tune, or datagen. Writes come from the workload
+    # page, and so require a login and a CSRF token. See OpenBench/presets.py
+
+    try:
+
+        if request.method == 'GET':
+
+            if not api_authenticate(request):
+                raise OpenBench.presets.PresetError('API requires authentication for this server', 403)
+
+            user_id = request.user.id if request.user.is_authenticated else None
+            return api_response(OpenBench.presets.read_presets(engine, preset_type, user_id))
+
+        if request.method != 'POST':
+            raise OpenBench.presets.PresetError('Unsupported request', 405)
+
+        profile = Profile.objects.filter(user=request.user).first() if request.user.is_authenticated else None
+        if not profile or not profile.enabled:
+            raise OpenBench.presets.PresetError('Only enabled users can change presets', 403)
+
+        return api_response(OpenBench.presets.write_presets(
+            engine, preset_type, action, request.body, request.user, has_manage_permissions(request)))
+
+    except OpenBench.presets.PresetError as error:
+        return JsonResponse({ 'error' : error.message }, status=error.status)
 
 @csrf_exempt
 def api_networks(request, engine):
@@ -866,7 +1021,7 @@ def api_networks(request, engine):
     if not api_authenticate(request):
         return api_response({ 'error' : 'API requires authentication for this server' })
 
-    if engine in OPENBENCH_CONFIG['engines'].keys():
+    if EngineConfig.objects.filter(name=engine).exists():
 
         default = None
         if (network := Network.objects.filter(engine=engine, default=True).first()):
@@ -883,7 +1038,7 @@ def api_networks(request, engine):
         return api_response({ 'error' : 'Engine not found. Check /api/config/ for a full list' })
 
 @csrf_exempt
-def api_network_download(request, engine, identifier):
+def api_network_download(request, engine, identifier, compressed=False):
 
     if not api_authenticate(request):
         return api_response({ 'error' : 'API requires authentication for this server' })
@@ -892,10 +1047,10 @@ def api_network_download(request, engine, identifier):
         return api_response({ 'error' : 'API requires authentication for this endpoint' })
 
     if (network := Network.objects.filter(engine=engine, sha256=identifier).first()):
-        return OpenBench.utils.network_download(request, engine, network)
+        return OpenBench.utils.network_download(request, engine, network, compressed)
 
     if (network := Network.objects.filter(engine=engine, name=identifier).first()):
-        return OpenBench.utils.network_download(request, engine, network)
+        return OpenBench.utils.network_download(request, engine, network, compressed)
 
     return api_response({ 'error' : 'Engine not found. Check /api/config/ for a full list' })
 
@@ -921,8 +1076,8 @@ def api_build_info(request):
         return api_response({ 'error' : 'API requires authentication for this server' })
 
     data = {}
-    for engine, config in OPENBENCH_CONFIG['engines'].items():
-        data[engine] = config
+    for config in EngineConfig.objects.filter(enabled=True).order_by('name'):
+        data[config.name] = OpenBench.model_utils.engine_config_to_dict(config)
 
     for network in Network.objects.filter(default=True):
 
@@ -967,14 +1122,7 @@ def api_pgns(request, pgn_id):
         return api_response({ 'error' : 'Still processing individual PGNs into the archive. Try again shortly' })
 
     # Craft the download HTML response
-    fwrapper = FileWrapper(open(pgn_path, 'rb'), 8192)
-    response = FileResponse(fwrapper, content_type='application/octet-stream')
-
-    # Set all headers and return response
-    response['Expires'] = -1
-    response['Content-Length'] = os.path.getsize(pgn_path)
-    response['Content-Disposition'] = 'attachment; filename=%d.pgn.tar' % (pgn_id)
-    return response
+    return OpenBench.utils.media_download_response(pgn_path, '%d.pgn.tar' % (pgn_id), -1)
 
 @csrf_exempt
 def api_spsa(request, workload_id, query):
@@ -1014,13 +1162,15 @@ def api_workload(request, workload_id, query):
     except: return api_response({ 'error' : 'Requested Workload Id does not exist' })
 
     if query == 'results':
-        truncated, results_json = fetch_results(workload_id, force=True)
-        return JsonResponse({ 'results' : results_json })
+        return JsonResponse({ 'results' : fetch_results(workload_id) })
 
     if query == 'info':
         return api_response({ 'info' : OpenBench.model_utils.workload_to_dict(workload) })
 
-    valid_endpoints = [ 'results', 'info' ]
+    if query == 'summary':
+        return api_response({ 'summary' : fetch_result_summaries(workload) })
+
+    valid_endpoints = [ 'results', 'info', 'summary' ]
     return api_response({ 'error' : 'Valid /query/ endpoints are: [ %s ]' % (', '.join(valid_endpoints)) })
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #

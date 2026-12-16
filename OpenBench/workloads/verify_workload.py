@@ -39,6 +39,9 @@ import re
 import requests
 import traceback
 
+import Client.isa_detector
+import Client.uarch_detector
+
 import OpenBench.config
 import OpenBench.utils
 
@@ -72,7 +75,7 @@ def verify_test_creation(errors, request):
     verifications = [
 
         # Verify everything about the Dev Engine
-        (verify_configuration  , 'dev_engine', 'Dev Engine', 'engines'),
+        (verify_engine         , 'dev_engine', 'Dev Engine'),
         (verify_github_repo    , 'dev_repo'),
         (verify_network        , 'dev_network', 'Dev Network', 'dev_engine'),
         (verify_options        , 'dev_options', 'Threads', 'Dev Options'),
@@ -80,7 +83,7 @@ def verify_test_creation(errors, request):
         (verify_time_control   , 'dev_time_control', 'Dev Time Control'),
 
         # Verify everything about the Base Engine
-        (verify_configuration  , 'base_engine', 'Base Engine', 'engines'),
+        (verify_engine         , 'base_engine', 'Base Engine'),
         (verify_github_repo    , 'base_repo'),
         (verify_network        , 'base_network', 'Base Network', 'base_engine'),
         (verify_options        , 'base_options', 'Threads', 'Base Options'),
@@ -88,7 +91,7 @@ def verify_test_creation(errors, request):
         (verify_time_control   , 'base_time_control', 'Base Time Control'),
 
         # Verify everything about the Test Settings
-        (verify_configuration  , 'book_name', 'Book', 'books'),
+        (verify_book           , 'book_name', 'Book'),
         (verify_upload_pgns    , 'upload_pgns', 'Upload PGNs'),
         (verify_test_mode      , 'test_mode'),
         (verify_sprt_bounds    , 'test_bounds'),
@@ -109,6 +112,10 @@ def verify_test_creation(errors, request):
         (verify_integer        , 'scale_nps', 'Scale NPS'),
         (verify_greater_than   , 'scale_nps', 'Scale NPS', 0),
 
+        # Verify the Machine Settings
+        (verify_machine_regex  , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
+        (verify_machine_regex  , 'uarch_regex', 'Microarch', Client.uarch_detector.UARCH_NAMES),
+
         # Verify everything about the Adjudicaton Settings
         (verify_syzygy_field   , 'syzygy_adj', 'Syzygy Adjudication'),
         (verify_win_adj        , 'win_adj'),
@@ -128,7 +135,7 @@ def verify_tune_creation(errors, request):
         (verify_spsa_distribution_type, 'spsa_distribution_type', 'Distribution Method'),
 
         # Verify everything about the Engine
-        (verify_configuration         , 'dev_engine', 'Engine', 'engines'),
+        (verify_engine                , 'dev_engine', 'Engine'),
         (verify_github_repo           , 'dev_repo'),
         (verify_network               , 'dev_network', 'Network', 'dev_engine'),
         (verify_options               , 'dev_options', 'Threads', 'Options'),
@@ -136,7 +143,7 @@ def verify_tune_creation(errors, request):
         (verify_time_control          , 'dev_time_control', 'Time Control'),
 
         # Verify everything about the Test Settings
-        (verify_configuration         , 'book_name', 'Book', 'books'),
+        (verify_book                  , 'book_name', 'Book'),
         (verify_upload_pgns           , 'upload_pgns', 'Upload PGNs'),
 
         # Verify everything about the General Settings
@@ -148,6 +155,10 @@ def verify_tune_creation(errors, request):
         (verify_scale_method   , 'scale_method'),
         (verify_integer        , 'scale_nps', 'Scale NPS'),
         (verify_greater_than   , 'scale_nps', 'Scale NPS', 0),
+
+        # Verify the Machine Settings
+        (verify_machine_regex         , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
+        (verify_machine_regex         , 'uarch_regex', 'Microarch', Client.uarch_detector.UARCH_NAMES),
 
         # Verify everything about the Adjudicaton Settings
         (verify_syzygy_field          , 'syzygy_adj', 'Syzygy Adjudication'),
@@ -175,7 +186,7 @@ def verify_datagen_creation(errors, request):
     verifications = [
 
         # Verify everything about the Dev Engine
-        (verify_configuration  , 'dev_engine', 'Dev Engine', 'engines'),
+        (verify_engine         , 'dev_engine', 'Dev Engine'),
         (verify_github_repo    , 'dev_repo'),
         (verify_network        , 'dev_network', 'Dev Network', 'dev_engine'),
         (verify_options        , 'dev_options', 'Threads', 'Dev Options'),
@@ -183,7 +194,7 @@ def verify_datagen_creation(errors, request):
         (verify_time_control   , 'dev_time_control', 'Dev Time Control'),
 
         # Verify everything about the Base Engine
-        (verify_configuration  , 'base_engine', 'Base Engine', 'engines'),
+        (verify_engine         , 'base_engine', 'Base Engine'),
         (verify_github_repo    , 'base_repo'),
         (verify_network        , 'base_network', 'Base Network', 'base_engine'),
         (verify_options        , 'base_options', 'Threads', 'Base Options'),
@@ -194,7 +205,7 @@ def verify_datagen_creation(errors, request):
         (verify_datagen_games  , 'datagen_max_games'),
         (verify_datagen_genfens, 'datagen_custom_genfens'),
         (verify_datagen_reverse, 'datagen_play_reverses'),
-        (verify_datagen_book   , 'book_name', 'Book', 'books'),
+        (verify_datagen_book   , 'book_name', 'Book'),
         (verify_upload_pgns    , 'upload_pgns', 'Upload PGNs'),
 
         # Verify everything about the General Settings
@@ -210,6 +221,10 @@ def verify_datagen_creation(errors, request):
         (verify_scale_method   , 'scale_method'),
         (verify_integer        , 'scale_nps', 'Scale NPS'),
         (verify_greater_than   , 'scale_nps', 'Scale NPS', 0),
+
+        # Verify the Machine Settings
+        (verify_machine_regex  , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
+        (verify_machine_regex  , 'uarch_regex', 'Microarch', Client.uarch_detector.UARCH_NAMES),
 
         # Verify everything about the Adjudicaton Settings
         (verify_syzygy_field   , 'syzygy_adj', 'Syzygy Adjudication'),
@@ -237,13 +252,30 @@ def verify_options(errors, request, field, option, field_name):
     try: assert int(OpenBench.utils.extract_option(request.POST[field], option)) >= 1
     except: errors.append('"{0}" needs to be at least 1 for {1}'.format(option, field_name))
 
-def verify_configuration(errors, request, field, field_name, parent):
-    try: assert request.POST[field] in OpenBench.config.OPENBENCH_CONFIG[parent].keys()
+def verify_engine(errors, request, field, field_name):
+    try: assert EngineConfig.objects.filter(name=request.POST[field], enabled=True).exists()
+    except: errors.append('{0} was not found in the configuration'.format(field_name))
+
+def verify_book(errors, request, field, field_name):
+    try: assert Book.objects.filter(name=request.POST[field], enabled=True).exists()
     except: errors.append('{0} was not found in the configuration'.format(field_name))
 
 def verify_time_control(errors, request, field, field_name):
     try: OpenBench.utils.TimeControl.parse(request.POST[field])
     except: errors.append('{0} is not parsable'.format(field_name))
+
+def verify_machine_regex(errors, request, field, field_name, names):
+
+    # Must be a valid regex, short enough to store, and match at least one of
+    # the names that a Client can report. Matching is a search, not a full match.
+    try:
+        pattern = request.POST[field]
+        assert len(pattern) <= 128
+        regex = re.compile(pattern)
+    except: return errors.append('{0} is not a valid regular expression, of at most 128 characters'.format(field_name))
+
+    if not any(regex.search(name) for name in names):
+        errors.append('{0} regular expression does not match any known {0}'.format(field_name))
 
 def verify_win_adj(errors, request, field):
     try:
@@ -355,10 +387,10 @@ def verify_datagen_reverse(errors, request, field):
     try: assert request.POST[field] in ['YES', 'NO']
     except: errors.append('Play Reverses must either be YES or NO')
 
-def verify_datagen_book(errors, request, field, field_name, parent):
+def verify_datagen_book(errors, request, field, field_name):
     try:
-        valid = ['NONE'] + list(OpenBench.config.OPENBENCH_CONFIG[parent].keys())
-        assert request.POST[field] in valid
+        if request.POST[field] == 'NONE': return
+        assert Book.objects.filter(name=request.POST[field], enabled=True).exists()
     except: errors.append('{0} was neither NONE nor found in the configuration'.format(field_name))
 
 def verify_scale_method(errors, request, field):
@@ -377,7 +409,7 @@ def collect_github_info(errors, request, field):
     # All API requests will share this common path. Some engines are private.
     base    = request.POST['%s_repo' % (field)].replace('github.com', 'api.github.com/repos')
     engine  = request.POST['%s_engine' % (field)]
-    private = OpenBench.config.OPENBENCH_CONFIG['engines'][engine]['private']
+    private = EngineConfig.objects.filter(name=engine).values_list('private', flat=True).first()
     headers = {}
 
     ## Step 1: Verify the target of the API requests
@@ -429,19 +461,18 @@ def collect_github_info(errors, request, field):
         errors.append('Unable to parse a Bench for %s' % (branch))
         return
 
-    info   = request.POST['info'] or strip_message(data['commit']['message'])
     source = OpenBench.utils.path_join(base, 'zipball', data['sha'])
-    return (source, branch, data['sha'], bench, info)
+    return (source, branch, data['sha'], bench, data['commit']['message'])
 
 def requests_illegal_fork(request, field):
 
     # Strip trailing '/'s for sanity
-    engine  = OpenBench.config.OPENBENCH_CONFIG['engines'][request.POST['%s_engine' % (field)]]
-    eng_src = engine['source'].rstrip('/')
+    config  = EngineConfig.objects.filter(name=request.POST['%s_engine' % (field)]).first()
+    eng_src = config.source.rstrip('/')
     tar_src = request.POST['%s_repo' % (field)].rstrip('/')
 
     # Illegal if sources do not match for Private engines
-    return engine['private'] and eng_src != tar_src
+    return config.private and eng_src != tar_src
 
 def determine_bench(request, field, message):
 
@@ -455,7 +486,20 @@ def determine_bench(request, field, message):
         return int(benches[-1].replace(',', ''))
     except: return None
 
-def strip_message(message):
+def determine_info(request, message):
+
+    # Use the provided info if possible
+    if info := request.POST.get('info'):
+        return info
+
+    # Do not auto populate when comparing different engines, or the same branch
+    if request.POST.get('dev_engine') != request.POST.get('base_engine'):
+        return ''
+
+    if request.POST.get('dev_branch') == request.POST.get('base_branch'):
+        return ''
+
+    # Strip the bench from the commit message, and tidy the whitespace
     lines = message.strip().split("\n")
     bench_search = re.compile(r"(^|\s)[Bb]ench[ :]+([1-9]\d{5,7})(?!\d)")
     for i, line in enumerate(reversed(lines)):

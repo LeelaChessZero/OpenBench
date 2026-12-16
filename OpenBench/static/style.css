@@ -8,6 +8,7 @@ body {
     --color1: #222222;
     --color2: #2D2D2D;
     --color3: #3B3B3B;
+    --color4: #282828;
 
     --color-font1: #DBDEE1;
     --color-font2: #949BA4;
@@ -119,7 +120,7 @@ body, html, main{
 /* Tables that are too long can wrap words */
 
 #content .wrappable td {
-    white-space: pre-wrap;
+    white-space: nowrap;
     word-break: break-word;
     word-wrap: break-word;
 }
@@ -217,8 +218,95 @@ body, html, main{
     width: 100%;
 }
 
+#content .btn-start.btn-active {
+    background-color: #1C2D40;
+    box-shadow: inset 0 -3px 0 #5B8DC9;
+    color: #FFFFFF;
+}
+
+#content .icon-cell {
+    width: 1%;
+    white-space: nowrap;
+    text-align: center;
+    padding-left: 6px;
+    padding-right: 6px;
+}
+
 #content .btn-preset {
     background-color: #046c52;
+}
+
+#content .btn-preset-user {
+    background-color: #1f5f8b;
+}
+
+#content .btn-preset-user:hover {
+    background-color: #2c86c2;
+}
+
+#content .out-of-scope {
+    opacity: 0.35;
+}
+
+#content .btn-empty {
+    background-color: #3a3f47;
+    cursor: default;
+}
+
+#content .btn-edit {
+    background-color: #384A5F;
+    min-width: 96px;
+    margin-left: 4px;
+}
+
+#content .btn-edit.btn-preset {
+    background-color: #046c52;
+}
+
+#content .btn-edit.btn-preset-user {
+    background-color: #1f5f8b;
+}
+
+#content .btn-edit:hover:enabled {
+    filter: brightness(1.2);
+}
+
+#content .btn-edit:disabled {
+    opacity: 0.5;
+    cursor: default;
+}
+
+#content .preset-edit-controls {
+    display: flex;
+    justify-content: flex-end;
+}
+
+#content .preset-slot {
+    position: relative;
+    cursor: grab;
+}
+
+#content .preset-slot > button:first-child {
+    cursor: grab;
+}
+
+#content .preset-delete {
+    position: absolute;
+    top: 0px;
+    right: 0px;
+    width: 22px;
+    height: 22px;
+    padding: 0;
+    line-height: 20px;
+    border: none;
+    border-radius: 50%;
+    background-color: #74261E;
+    color: var(--color-font1);
+    cursor: pointer;
+}
+
+#content .preset-delete:hover {
+    background-color: #8E3D28;
 }
 
 #content .btn-yellow {
@@ -305,11 +393,18 @@ body, html, main{
 /* Long StatBlock which we can copy */
 
 #content .long-statblock {
-    background-color: var(--color3);
-    color: var(--color-font2);
-    border-radius: 4px;
+    background-color: var(--color4);
+    color: var(--color-font1);
+    border: 1px solid var(--color3);
+    border-radius: 6px;
     padding: 0.50rem 0.75rem;
 }
+
+/* Stat block: coloured labels, white figures against grey supporting text */
+#content .sb-label { color: #8BBAD6; }
+#content .sb-value { color: var(--color-font1); }
+#content .sb-dim   { color: var(--color-font2); }
+#content .sb-unit  { color: #6D737A; }
 
 /* Test Views */
 
@@ -322,6 +417,55 @@ body, html, main{
     max-width: 0;
 }
 
+/* Name and tags share a flex row: the tags are pushed to the right edge, and
+   the row's natural width is name + gap + tags, so the column only grows when
+   a tag would otherwise overlap the name. */
+#content .name-line {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 1rem;
+}
+
+#content .name-line a {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+#content .test-flags {
+    white-space: nowrap;
+    margin-left: auto;
+}
+
+#content .test-flag {
+    font-weight: 600;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    font-size: 0.8em;
+}
+
+#content .test-flag + .test-flag {
+    margin-left: 0.55rem;
+}
+
+/* Colour groups the kind of fact: red = something went wrong, yellow = how the
+   test is run, orange = the sides are not equal, green = which chess is played. */
+#content .flag-crash { color: #C2575B; }
+#content .flag-smp   { color: #C9B45F; }
+#content .flag-odds  { color: #D89B58; }
+#content .flag-frc   { color: #6FB07F; }
+
+/* Author over engine in one cell. The stat block (two lines at 13px plus its
+   padding, ~35px) sets the row height, so the pair is sized to fit inside that:
+   two 13px lines and almost no vertical padding. */
+#content .test-list tr td.test-owner {
+    font-size: 13px;
+    line-height: 15px;
+    padding-top: 2px;
+    padding-bottom: 1px;
+}
+
 #content .test-list tr td.test-info div {
     max-height: 5.8em;
     overflow: hidden;
@@ -329,12 +473,35 @@ body, html, main{
     overflow-wrap: break-word;
 }
 
+/* Config and actions sit side by side in a row that never wraps, so the config
+   panel is only as wide as its contents and shrinks (wrapping its values)
+   rather than pushing the actions column below it. */
+#content .workload-container {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+}
+
+#content .workload-top {
+    display: flex;
+    flex: 0 0 100%;
+    align-items: flex-start;
+}
+
 #content #config {
-    float: left;
+    flex: 0 1 auto;
+    box-sizing: border-box;
+    min-width: 0;
+    background-color: var(--color4);
+    border: 1px solid var(--color3);
+    border-radius: 6px;
+    padding: 0.5rem 0.75rem;
 }
 
 #content #actions {
-    float: left;
+    flex: 0 0 auto;
+    box-sizing: border-box;
+    min-width: min(325px, 100%);
 }
 
 #content #results {
@@ -343,11 +510,22 @@ body, html, main{
 }
 
 #content .test-config {
-    font-size: 1.0rem;
+    font-size: 0.9rem;
 }
 
 #content .test-config .td-label {
+    color: var(--color-font2);
+    white-space: nowrap;
+    width: 1%;
+    padding-right: 0.95rem;
+}
+
+#content .test-config td {
+    border-bottom: none;
     color: var(--color-font1);
+    vertical-align: top;
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 
 /* ??? */
@@ -393,8 +571,16 @@ td pre {
     text-align: right;
 }
 
+#content .summary-table td {
+    font-size: 14px;
+}
+
 #content .branch_name {
     font-style: italic;
+}
+
+#content .stripes tr.result-bad:not(.table-header) {
+    background-image: linear-gradient(rgba(194, 87, 91, 0.16), rgba(194, 87, 91, 0.16));
 }
 
 #content .active-highlight {
@@ -485,9 +671,15 @@ td pre {
     }
 
     /* Test Views */
-    .workload-container {
+    #content .workload-container {
         display: flex;
         flex-direction: column;
+        align-items: stretch;
+    }
+
+    #content .workload-top {
+        flex-direction: column;
+        align-items: stretch;
     }
 
     #content #actions {
@@ -503,7 +695,99 @@ td pre {
         overflow-x: auto;
     }
 
+    #content .test-list tbody {
+        display: grid;
+        grid-template-columns: auto auto minmax(0, 1fr) auto;
+    }
+
+    /* The cell dissolves so author and engine are grid items as before */
+    #content .test-list tr td.test-owner {
+        display: contents;
+    }
+
+    #content .test-list tr .owner-author,
+    #content .test-list tr .owner-engine {
+        grid-column: 2;
+        padding: 4px 12px;
+    }
+
+    #content .test-list tr .owner-engine {
+        order: 2;
+    }
+
+    #content .test-list tr td.test-name {
+        grid-column: 3;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    #content .test-list tr td.test-diff {
+        grid-column: 4;
+    }
+
+    #content .test-list tr td.test-tc {
+        grid-column: 3 / -1;
+        order: 2;
+    }
+
+    #content .test-list tr td.datestamp ~ td.test-owner .owner-engine {
+        grid-column: 1;
+    }
+
+    #content .test-list tr td.datestamp ~ td.test-tc {
+        grid-column: 2 / -1;
+    }
+
+    #content .test-list td {
+        border-bottom: none;
+    }
+
+    #content .test-list td:not(.statblock) {
+        padding: 4px 12px;
+    }
+
+    #content .test-list tr.test-row {
+        border-bottom: 1px #444444 solid;
+        padding: 6px 0;
+    }
+
+    #content .test-list tr td.statblock {
+        grid-column: 1 / -1;
+        order: 1;
+        margin: 4px 12px;
+        white-space: normal;
+    }
+
+    #content .test-list tr {
+        display: grid;
+        grid-column: 1 / -1;
+        grid-template-columns: subgrid;
+    }
+
+    #content .test-list th,
     #content .test-list tr td.test-info {
+        grid-column: 1 / -1;
+    }
+
+    #content .test-list th {
+        white-space: normal;
+        line-height: 1.3;
+    }
+
+    #content .test-list tr td.test-info {
+        order: 3;
+        width: auto;
+        max-width: none;
+        padding: 0 12px;
+        line-height: 1.3;
+    }
+
+    #content .test-list tr td.test-info div {
+        max-height: none;
+        padding: 4px 0;
+    }
+
+    #content .test-list tr td.test-info div:empty {
         display: none;
     }
 }
@@ -527,4 +811,3 @@ td pre {
     border: 1px solid #ccc;
     border-radius: 8px;
 }
-
