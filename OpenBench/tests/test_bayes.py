@@ -258,3 +258,97 @@ class BayesEndToEndWorkflowTests(TestCase):
         self.assertEqual(page_resp.status_code, 200)
         self.assertContains(page_resp, 'bayes-dashboard')
         self.assertContains(page_resp, 'Copy Best Params')
+
+    def test_live_edit_bounds_and_iterations(self):
+        # Complete 4 evaluations across original bounds [0.5, 4.0] x [0.0, 1.0]
+        sample_pts = [
+            {'CPuct': 0.6, 'FpuValue': 0.1},
+            {'CPuct': 1.5, 'FpuValue': 0.4},
+            {'CPuct': 2.5, 'FpuValue': 0.7},
+            {'CPuct': 3.8, 'FpuValue': 0.9},
+        ]
+        for idx, pt in enumerate(sample_pts):
+            BayesEvaluation.objects.create(
+                bayes_run=self.bayes_run,
+                status=BayesEvaluation.Status.COMPLETED,
+                params=pt,
+                LL=2, LD=3, DD=5, WL=2, DW=4, WW=4,
+                losses=9, draws=17, wins=14, games=40,
+                elo=10.0 + idx * 5.0,
+                elo_var=25.0,
+            )
+        # Seed one ASSIGNED and two QUEUED evaluations
+        assigned_ev = BayesEvaluation.objects.create(
+            bayes_run=self.bayes_run,
+            status=BayesEvaluation.Status.ASSIGNED,
+            machine=self.machine,
+            params={'CPuct': 1.2, 'FpuValue': 0.5},
+        )
+        BayesEvaluation.objects.create(
+            bayes_run=self.bayes_run,
+            status=BayesEvaluation.Status.QUEUED,
+            params={'CPuct': 0.55, 'FpuValue': 0.05},
+        )
+
+        # Mark finished at old budget
+        self.test_obj.finished = True
+        self.test_obj.save(update_fields=['finished'])
+
+        client = DjangoClient()
+        url = f'/api/bayes/{self.test_obj.id}/edit/'
+
+        # Unauthenticated rejected
+        r_unauth = client.post(url, data='{"iterations": 20}', content_type='application/json')
+        self.assertEqual(r_unauth.status_code, 403)
+
+        # Non-author non-approver rejected
+        other = User.objects.create_user(username='other', password='pw')
+        Profile.objects.create(user=other, approver=False, enabled=True)
+        client.force_login(other)
+        r_forbid = client.post(url, data='{"iterations": 20}', content_type='application/json')
+        self.assertEqual(r_forbid.status_code, 403)
+
+        # Author can edit: invalid log-uniform min <= 0 rejected
+        client.force_login(self.user)
+        r_bad = client.post(
+            url,
+            data='{"params": {"CPuct": {"min_value": 0.0, "max_value": 6.0}}}',
+            content_type='application/json',
+        )
+        self.assertEqual(r_bad.status_code, 400)
+
+        # Valid edit: shrink CPuct to [1.0, 3.0], expand FpuValue to [0.0, 2.0], bump iterations to 25
+        r_ok = client.post(
+            url,
+            data=(
+                '{"iterations": 25, "params": {'
+                '"CPuct": {"min_value": 1.0, "max_value": 3.0}, '
+                '"FpuValue": {"min_value": 0.0, "max_value": 2.0}}}'
+            ),
+            content_type='application/json',
+        )
+        self.assertEqual(r_ok.status_code, 200)
+
+        self.test_obj.refresh_from_db()
+        self.bayes_run.refresh_from_db()
+        self.assertFalse(self.test_obj.finished)
+        self.assertEqual(self.bayes_run.iterations, 25)
+        self.assertTrue(self.bayes_run.dirty)
+
+        # COMPLETED and ASSIGNED preserved; stale QUEUED flushed
+        self.assertEqual(BayesEvaluation.objects.filter(bayes_run=self.bayes_run, status='COMPLETED').count(), 4)
+        self.assertTrue(BayesEvaluation.objects.filter(id=assigned_ev.id, status='ASSIGNED').exists())
+        self.assertEqual(BayesEvaluation.objects.filter(bayes_run=self.bayes_run, status='QUEUED').count(), 0)
+
+        # Watcher refits GP with unclamped historical points and queues new points inside [1.0, 3.0] x [0.0, 2.0]
+        self.assertTrue(process_bayes_run(self.bayes_run.id))
+        self.bayes_run.refresh_from_db()
+        best_gp = self.bayes_run.model_summary['best_gp']['params']
+        self.assertTrue(1.0 <= best_gp['CPuct'] <= 3.0)
+        self.assertTrue(0.0 <= best_gp['FpuValue'] <= 2.0)
+
+        queued = list(BayesEvaluation.objects.filter(bayes_run=self.bayes_run, status='QUEUED'))
+        self.assertGreater(len(queued), 0)
+        for q in queued:
+            self.assertTrue(1.0 <= q.params['CPuct'] <= 3.0)
+            self.assertTrue(0.0 <= q.params['FpuValue'] <= 2.0)

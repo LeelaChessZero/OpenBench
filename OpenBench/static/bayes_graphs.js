@@ -18,6 +18,7 @@
     ];
 
     let _plotData = null;
+    let _summaryPayload = null;
     let _activeTab = 'matrix';
 
     function viridisRGB(t) {
@@ -172,10 +173,11 @@
         const specX = data.params[grid.x_index];
         const specY = data.params[grid.y_index];
 
-        // Evaluated points
+        // Evaluated points (skip out-of-bounds historical points after bounds shrinking)
         for (const pt of (data.points || [])) {
             const ux = mapAxis(pt.params[specX.name], specX);
             const uy = mapAxis(pt.params[specY.name], specY);
+            if (ux < 0 || ux > 1 || uy < 0 || uy > 1) continue;
             const cx = padL + ux * plotW;
             const cy = padT + (1 - uy) * plotH;
             const dot = svgEl('circle', {
@@ -365,10 +367,12 @@
             }));
         }
 
-        // Scatter evaluated points (non-compact view)
+        // Scatter evaluated points (non-compact view; skip out-of-bounds historical points)
         if (!compact) {
             for (const pt of (data.points || [])) {
-                const cx = toX(pt.params[slice.name]);
+                const u = mapAxis(pt.params[slice.name], spec);
+                if (u < 0 || u > 1) continue;
+                const cx = padL + u * plotW;
                 const cy = toY(pt.elo);
                 const dot = svgEl('circle', {
                     cx: cx.toFixed(1), cy: cy.toFixed(1), r: 3.5,
@@ -624,6 +628,7 @@
     // Summary Table & Initialization
     // ------------------------------------------------------------------
     function renderSummaryTable(payload) {
+        _summaryPayload = payload;
         const body = document.getElementById('bayes-params-body');
         const pill = document.getElementById('bayes-status-pill');
         if (!body) return;
@@ -768,6 +773,96 @@
                         pNames.map((n) => `<td>${ev.params[n] !== undefined ? ev.params[n] : ''}</td>`).join('');
                     body.appendChild(tr);
                 }
+            });
+    };
+
+    window.bayes_toggle_edit_panel = function () {
+        const panel = document.getElementById('bayes-edit-panel');
+        if (!panel) return;
+        const opening = panel.style.display === 'none';
+        panel.style.display = opening ? 'block' : 'none';
+        if (!opening || !_summaryPayload) return;
+
+        const iterInput = document.getElementById('bayes-edit-iterations');
+        if (iterInput && _summaryPayload.counts) {
+            iterInput.value = _summaryPayload.counts.iterations;
+        }
+        const container = document.getElementById('bayes-edit-params');
+        if (!container) return;
+        container.innerHTML = '';
+        for (const p of (_summaryPayload.params || [])) {
+            const row = document.createElement('div');
+            row.className = 'bayes-edit-row';
+            row.dataset.paramName = p.name;
+            row.dataset.paramType = p.param_type;
+            if (p.param_type === 'categorical') {
+                row.innerHTML =
+                    `<label>${p.name} (categorical):</label>` +
+                    `<input type="text" class="bayes-edit-cats" value="${(p.categories || []).join(' | ')}">`;
+            } else {
+                const step = p.param_type === 'int' ? '1' : 'any';
+                row.innerHTML =
+                    `<label>${p.name} (${p.param_type}${p.prior === 'log-uniform' ? ', log' : ''}):</label>` +
+                    `<span>min</span><input type="number" step="${step}" class="bayes-edit-min" value="${p.min_value}">` +
+                    `<span>max</span><input type="number" step="${step}" class="bayes-edit-max" value="${p.max_value}">`;
+            }
+            container.appendChild(row);
+        }
+        const msg = document.getElementById('bayes-edit-msg');
+        if (msg) msg.textContent = '';
+    };
+
+    window.bayes_save_edits = function (workloadId) {
+        const panel = document.getElementById('bayes-edit-panel');
+        const msg = document.getElementById('bayes-edit-msg');
+        if (!panel) return;
+
+        const csrfEl = panel.querySelector('input[name="csrfmiddlewaretoken"]');
+        const csrf = csrfEl ? csrfEl.value : '';
+        const iterInput = document.getElementById('bayes-edit-iterations');
+        const params = {};
+        panel.querySelectorAll('#bayes-edit-params .bayes-edit-row').forEach((row) => {
+            const name = row.dataset.paramName;
+            const ptype = row.dataset.paramType;
+            if (ptype === 'categorical') {
+                params[name] = { categories: row.querySelector('.bayes-edit-cats').value };
+            } else {
+                params[name] = {
+                    min_value: row.querySelector('.bayes-edit-min').value,
+                    max_value: row.querySelector('.bayes-edit-max').value,
+                };
+            }
+        });
+
+        if (msg) {
+            msg.style.color = 'var(--color-font2)';
+            msg.textContent = 'Saving...';
+        }
+        fetch(`/api/bayes/${workloadId}/edit/`, {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'X-CSRFToken': csrf,
+            },
+            body: JSON.stringify({
+                iterations: iterInput ? iterInput.value : null,
+                params: params,
+            }),
+        })
+            .then((r) => r.json().then((body) => ({ ok: r.ok, body })))
+            .then(({ ok, body }) => {
+                if (!ok) {
+                    if (msg) {
+                        msg.style.color = '#e06c75';
+                        msg.textContent = body.error || 'Failed to save changes';
+                    }
+                    return;
+                }
+                if (msg) {
+                    msg.style.color = '#98c379';
+                    msg.textContent = 'Saved! Refitting GP & refreshing...';
+                }
+                setTimeout(() => window.location.reload(), 600);
             });
     };
 

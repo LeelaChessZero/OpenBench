@@ -218,22 +218,25 @@ class ParameterSpace:
             offset += width
         self.dim = offset
 
-    def encode(self, param_dict):
+    def encode(self, param_dict, clamp=False):
         vec = np.zeros(self.dim, dtype=float)
         for s, (a, b) in zip(self.specs, self.slices):
             val = param_dict[s['name']]
             if s['param_type'] == 'categorical':
                 cats = s['categories']
-                idx = cats.index(str(val)) if str(val) in cats else 0
-                vec[a + idx] = 1.0
+                if str(val) in cats:
+                    vec[a + cats.index(str(val))] = 1.0
             else:
                 lo, hi = float(s['min_value']), float(s['max_value'])
-                v = min(max(float(val), lo), hi)
+                v = float(val)
+                if clamp:
+                    v = min(max(v, lo), hi)
                 if s.get('prior') == 'log-uniform':
+                    v = max(v, 1e-12)
                     u = (math.log(v) - math.log(lo)) / (math.log(hi) - math.log(lo))
                 else:
                     u = (v - lo) / (hi - lo)
-                vec[a] = min(max(u, 0.0), 1.0)
+                vec[a] = min(max(u, 0.0), 1.0) if clamp else u
         return vec
 
     def decode(self, vec):
@@ -343,9 +346,12 @@ def fit_gp(space, completed_evals, seed=0):
 
 
 def find_gp_optimum(space, gp, X_obs, rng):
-    """Find the point maximizing GP posterior mean (multi-start L-BFGS-B + candidate grid)."""
+    """Find the point maximizing GP posterior mean within current [0, 1]^d bounds."""
     n_cand = min(4000, max(1000, 300 * space.dim))
-    X_cand = np.vstack([X_obs, space.random_vectors(n_cand, rng)])
+    in_bounds_mask = np.all((X_obs >= 0.0) & (X_obs <= 1.0), axis=1)
+    X_in = X_obs[in_bounds_mask]
+    X_rand = space.random_vectors(n_cand, rng)
+    X_cand = np.vstack([X_in, X_rand]) if len(X_in) > 0 else X_rand
     mu = gp.predict(X_cand)
     top_idx = np.argsort(mu)[-min(12, len(mu)):][::-1]
 

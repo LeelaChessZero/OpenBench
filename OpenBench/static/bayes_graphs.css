@@ -145,6 +145,66 @@
     user-select: none;
 }
 
+.bayes-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+.bayes-edit-panel {
+    background: rgba(0, 0, 0, 0.22);
+    border: 1px solid var(--color3);
+    border-radius: 4px;
+    padding: 0.65rem 0.8rem;
+    margin-bottom: 0.75rem;
+    font-size: 0.82rem;
+}
+
+.bayes-edit-row {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.45rem;
+}
+
+.bayes-edit-row label {
+    min-width: 140px;
+    color: var(--color-font1);
+    font-weight: 500;
+}
+
+.bayes-edit-row input {
+    background: var(--color1);
+    color: var(--color-font1);
+    border: 1px solid var(--color3);
+    border-radius: 3px;
+    padding: 0.2rem 0.45rem;
+    width: 110px;
+}
+
+.bayes-edit-row input.bayes-edit-cats {
+    width: 280px;
+}
+
+.bayes-edit-hint {
+    color: var(--color-font2);
+    font-size: 0.78rem;
+}
+
+.bayes-edit-footer {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-top: 0.55rem;
+}
+
+.bayes-edit-msg {
+    font-size: 0.8rem;
+    color: var(--color-font2);
+}
+
 .bayes-tooltip {
     position: fixed;
     pointer-events: none;

@@ -1,10 +1,128 @@
+import json
 import math
 
+from django.db import transaction
 from django.http import HttpResponse, JsonResponse
 
-from OpenBench.models import BayesEvaluation, Test
+from OpenBench.models import BayesEvaluation, BayesParameter, BayesRun, Profile, Test
 from OpenBench.bayes.optimizer import compute_model_and_plot_data, format_bayes_inputs
-from OpenBench.bayes.watcher import serialize_param_specs
+from OpenBench.bayes.watcher import serialize_param_specs, wake_bayes_watcher
+
+
+def _handle_bayes_edit(request, workload, bayes_run):
+    if request.method != 'POST':
+        return JsonResponse({'error': 'POST required'}, status=405)
+
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'Authentication required'}, status=403)
+
+    profile = Profile.objects.filter(user=request.user).first()
+    if not profile or (not profile.approver and request.user.username != workload.author):
+        return JsonResponse({'error': 'Only the tune author or an approver can edit bounds'}, status=403)
+
+    try:
+        if request.content_type and 'application/json' in request.content_type:
+            payload = json.loads(request.body.decode('utf-8') or '{}')
+        else:
+            raw_params = request.POST.get('params', '')
+            payload = {
+                'iterations': request.POST.get('iterations'),
+                'params': json.loads(raw_params) if raw_params else {},
+            }
+    except Exception:
+        return JsonResponse({'error': 'Invalid JSON payload'}, status=400)
+
+    new_iterations = payload.get('iterations')
+    if new_iterations is not None and str(new_iterations).strip() != '':
+        try:
+            new_iterations = int(new_iterations)
+            if new_iterations <= 0:
+                raise ValueError()
+        except ValueError:
+            return JsonResponse({'error': 'iterations must be a positive integer'}, status=400)
+    else:
+        new_iterations = None
+
+    param_updates = payload.get('params') or {}
+    if isinstance(param_updates, list):
+        param_updates = {item['name']: item for item in param_updates if isinstance(item, dict) and 'name' in item}
+    if not isinstance(param_updates, dict):
+        return JsonResponse({'error': 'params must be an object or list'}, status=400)
+
+    existing_params = {p.name: p for p in bayes_run.parameters.order_by('index')}
+    errors = []
+    updated_objs = []
+
+    for name, upd in param_updates.items():
+        if name not in existing_params:
+            errors.append(f'Unknown parameter "{name}".')
+            continue
+        p = existing_params[name]
+        if p.param_type == 'categorical':
+            cats = upd.get('categories')
+            if isinstance(cats, str):
+                cats = [c.strip() for c in cats.split('|') if c.strip()]
+            if not isinstance(cats, list) or len(cats) < 2 or len(set(cats)) != len(cats):
+                errors.append(f'{name}: categorical parameter requires at least 2 unique choices.')
+                continue
+            p.categories = [str(c) for c in cats]
+            updated_objs.append(p)
+        else:
+            try:
+                lo = float(upd['min_value'])
+                hi = float(upd['max_value'])
+            except (KeyError, TypeError, ValueError):
+                errors.append(f'{name}: min_value and max_value must be numbers.')
+                continue
+            if lo >= hi:
+                errors.append(f'{name}: max ({hi}) must be strictly greater than min ({lo}).')
+                continue
+            if p.param_type == 'int' and (int(round(lo)) != lo or int(round(hi)) != hi):
+                errors.append(f'{name}: int parameter bounds must be integers.')
+                continue
+            if p.prior == 'log-uniform' and lo <= 0.0:
+                errors.append(f'{name}: log-uniform prior requires min > 0.')
+                continue
+            p.min_value = lo
+            p.max_value = hi
+            updated_objs.append(p)
+
+    if errors:
+        return JsonResponse({'error': ' '.join(errors)}, status=400)
+
+    if new_iterations is None and not updated_objs:
+        return JsonResponse({'error': 'No changes provided'}, status=400)
+
+    with transaction.atomic():
+        locked_test = Test.objects.select_for_update().get(id=workload.id)
+        locked_run = BayesRun.objects.select_for_update().get(id=bayes_run.id)
+
+        if updated_objs:
+            BayesParameter.objects.bulk_update(updated_objs, ['min_value', 'max_value', 'categories'])
+            # Flush stale QUEUED points so workers immediately sample the new bounds
+            BayesEvaluation.objects.filter(
+                bayes_run=locked_run, status=BayesEvaluation.Status.QUEUED
+            ).delete()
+
+        if new_iterations is not None:
+            old_iterations = locked_run.iterations
+            locked_run.iterations = new_iterations
+            completed = locked_run.evaluations.filter(status=BayesEvaluation.Status.COMPLETED).count()
+            if completed >= new_iterations:
+                locked_test.finished = True
+            elif new_iterations > old_iterations and locked_test.finished and not locked_test.deleted:
+                locked_test.finished = False
+            locked_test.save(update_fields=['finished'])
+
+        locked_run.dirty = True
+        locked_run.save(update_fields=['iterations', 'dirty'])
+        transaction.on_commit(wake_bayes_watcher)
+
+    return JsonResponse({
+        'ok': True,
+        'iterations': locked_run.iterations,
+        'params': serialize_param_specs(locked_run),
+    })
 
 
 def api_bayes(request, workload_id, query):
@@ -13,6 +131,9 @@ def api_bayes(request, workload_id, query):
         return JsonResponse({'error': 'No such Bayesian Tune exists'}, status=404)
 
     bayes_run = workload.bayes_run
+    if query == 'edit':
+        return _handle_bayes_edit(request, workload, bayes_run)
+
     param_specs = serialize_param_specs(bayes_run)
 
     if query == 'inputs':

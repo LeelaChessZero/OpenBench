@@ -139,9 +139,9 @@ def process_bayes_run(bayes_run_id):
         if completed_data else ({}, {})
     )
 
-    # If the GP just updated after new observations, replace stale QUEUED points
-    # when we are in the BO phase so workers get the freshest acquisition points.
-    replace_queued = bayes_run.dirty and len(completed_data) >= max(bayes_run.n_initial_points, 3) and desired_queued > 0
+    # When dirty (new observation or live bounds edit), replace stale QUEUED points
+    # so workers immediately receive candidates from the updated GP / bounds.
+    replace_queued = bayes_run.dirty and desired_queued > 0
     if replace_queued:
         pending_for_kb = [_serialize_eval(e) for e in assigned]
         n_to_generate = desired_queued
