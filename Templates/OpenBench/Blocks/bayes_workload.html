@@ -4,8 +4,29 @@
     <div class="bayes-card">
         <div class="bayes-card-header">
             <span class="bayes-title">Bayesian Optimization — Estimated Optimum</span>
-            <span id="bayes-status-pill" class="bayes-pill">Loading...</span>
+            <div class="bayes-actions">
+                <span id="bayes-status-pill" class="bayes-pill">Loading...</span>
+                {% if profile.approver or profile.user.username == workload.author %}
+                    <button type="button" class="anchorbutton btn-blue bayes-btn-sm" onclick="bayes_toggle_edit_panel()">Edit Bounds / Iterations</button>
+                {% endif %}
+            </div>
         </div>
+        {% if profile.approver or profile.user.username == workload.author %}
+            <div id="bayes-edit-panel" class="bayes-edit-panel" style="display:none;">
+                {% csrf_token %}
+                <div class="bayes-edit-row">
+                    <label for="bayes-edit-iterations">Total Evaluations:</label>
+                    <input type="number" id="bayes-edit-iterations" min="1" value="{{ workload.bayes_run.iterations }}">
+                    <span class="bayes-edit-hint">Updating bounds preserves all completed observations and immediately refits the GP.</span>
+                </div>
+                <div id="bayes-edit-params"></div>
+                <div class="bayes-edit-footer">
+                    <button type="button" class="anchorbutton btn-blue bayes-btn-sm" onclick="bayes_save_edits({{ workload.id }})">Save &amp; Refit GP</button>
+                    <button type="button" class="anchorbutton btn-yellow bayes-btn-sm" onclick="bayes_toggle_edit_panel()">Cancel</button>
+                    <span id="bayes-edit-msg" class="bayes-edit-msg"></span>
+                </div>
+            </div>
+        {% endif %}
         <div style="overflow-x: auto;">
             <table class="stripes wrappable">
                 <thead>
