@@ -112,8 +112,10 @@ def longStatBlock(test):
 
     assert test.test_mode != 'SPSA'
 
-    threads     = int(OpenBench.utils.extract_option(test.dev_options, 'Threads'))
-    hashmb      = int(OpenBench.utils.extract_option(test.dev_options, 'Hash'))
+    threads     = OpenBench.utils.extract_option(test.dev_options, 'Threads')
+    hashmb      = OpenBench.utils.extract_option(test.dev_options, 'Hash')
+    opts_str    = ('' if threads is None else ' Threads=%d' % (int(threads))) \
+                + ('' if hashmb  is None else ' Hash=%dMB'  % (int(hashmb)))
     timecontrol = test.dev_time_control + ['s', '']['=' in test.dev_time_control]
     type_text   = 'SPRT' if test.test_mode == 'SPRT' else 'Conf'
 
@@ -121,7 +123,7 @@ def longStatBlock(test):
 
     lines = [
         'Elo   | %0.2f +- %0.2f (95%%)' % (elo, max(upper - elo, elo - lower)),
-        '%-5s | %s Threads=%d Hash=%dMB' % (type_text, timecontrol, threads, hashmb),
+        '%-5s | %s%s' % (type_text, timecontrol, opts_str),
     ]
 
     if test.test_mode == 'SPRT':
@@ -155,8 +157,8 @@ def longStatBlockHTML(test):
 
     assert test.test_mode != 'SPSA'
 
-    threads     = int(OpenBench.utils.extract_option(test.dev_options, 'Threads'))
-    hashmb      = int(OpenBench.utils.extract_option(test.dev_options, 'Hash'))
+    threads     = OpenBench.utils.extract_option(test.dev_options, 'Threads')
+    hashmb      = OpenBench.utils.extract_option(test.dev_options, 'Hash')
     timecontrol = test.dev_time_control + ['s', '']['=' in test.dev_time_control]
     type_text   = 'SPRT' if test.test_mode == 'SPRT' else 'Conf'
 
@@ -171,9 +173,8 @@ def longStatBlockHTML(test):
 
         _sb_row(type_text,
             _sb('sb-value', timecontrol)
-          + _sb('sb-unit' , ' Threads=') + _sb('sb-value', '%d' % (threads))
-          + _sb('sb-unit' , ' Hash=')    + _sb('sb-value', '%d' % (hashmb))
-          + _sb('sb-unit' , 'MB')),
+          + (_sb('sb-unit' , ' Threads=') + _sb('sb-value', '%d' % (int(threads))) if threads is not None else '')
+          + (_sb('sb-unit' , ' Hash=')    + _sb('sb-value', '%d' % (int(hashmb))) + _sb('sb-unit', 'MB') if hashmb is not None else '')),
     ]
 
     if test.test_mode == 'SPRT':
@@ -405,15 +406,10 @@ def git_diff_text(workload, N=24):
 
 
 def test_is_smp_odds(test):
-    dev_threads  = int(OpenBench.utils.extract_option(test.dev_options , 'Threads'))
-    base_threads = int(OpenBench.utils.extract_option(test.base_options, 'Threads'))
-    return dev_threads != base_threads
+    return False
 
 def test_is_smp(test):
-    # Both sides multi-threaded: SMP, as opposed to SMP odds
-    dev_threads  = int(OpenBench.utils.extract_option(test.dev_options , 'Threads'))
-    base_threads = int(OpenBench.utils.extract_option(test.base_options, 'Threads'))
-    return min(dev_threads, base_threads) > 1
+    return False
 
 def test_is_time_odds(test):
     return test.dev_time_control != test.base_time_control

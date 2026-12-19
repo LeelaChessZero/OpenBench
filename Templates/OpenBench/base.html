@@ -69,10 +69,11 @@
                         if (cell.textContent.trim().length <= 40)
                             return;
 
-                        // Only display Threads=X Hash=X ...
-                        const re_threads = cell.textContent.match(/Threads=\d+/)[0];
-                        const re_hash    = cell.textContent.match(/Hash=\d+/)[0];
-                        const new_text   = re_threads + ' ' + re_hash + ' ...'
+                        // Only display Threads=X Hash=X ... if present, else truncate
+                        const m_threads = cell.textContent.match(/Threads=\d+/);
+                        const m_hash    = cell.textContent.match(/Hash=\d+/);
+                        const parts     = [m_threads && m_threads[0], m_hash && m_hash[0]].filter(Boolean);
+                        const new_text  = parts.length ? parts.join(' ') + ' ...' : cell.textContent.trim().slice(0, 36) + ' ...';
 
                         // Add all options into the popup text
                         const popup = document.createElement('div');

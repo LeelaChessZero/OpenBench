@@ -328,8 +328,8 @@ def extract_option(options, option):
 
 def game_distribution(test, machine):
 
-    dev_threads  = int(extract_option(test.dev_options, 'Threads'))
-    base_threads = int(extract_option(test.base_options, 'Threads'))
+    dev_threads  = int(extract_option(test.dev_options, 'Threads') or 1)
+    base_threads = int(extract_option(test.base_options, 'Threads') or 1)
 
     worker_threads = machine.info['concurrency']
     worker_sockets = machine.info['sockets']
