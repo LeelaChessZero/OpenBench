@@ -249,7 +249,10 @@ def verify_greater_than(errors, request, field, field_name, value):
     except: errors.append('"{0}" is not greater than {1}'.format(field_name, value))
 
 def verify_options(errors, request, field, option, field_name):
-    try: assert int(OpenBench.utils.extract_option(request.POST[field], option)) >= 1
+    value = OpenBench.utils.extract_option(request.POST[field], option)
+    if value is None and option in ('Threads', 'Hash'):
+        return
+    try: assert int(value) >= 1
     except: errors.append('"{0}" needs to be at least 1 for {1}'.format(option, field_name))
 
 def verify_engine(errors, request, field, field_name):

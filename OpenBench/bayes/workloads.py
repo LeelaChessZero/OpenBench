@@ -45,8 +45,6 @@ def verify_bayes_tune(request):
         (vw.verify_engine, 'dev_engine', 'Dev Engine'),
         (vw.verify_github_repo, 'dev_repo'),
         (vw.verify_network, 'dev_network', 'Dev Network', 'dev_engine'),
-        (vw.verify_options, 'dev_options', 'Threads', 'Dev Options'),
-        (vw.verify_options, 'dev_options', 'Hash', 'Dev Options'),
         (vw.verify_time_control, 'dev_time_control', 'Dev Time Control'),
 
         # Book & General
@@ -84,8 +82,6 @@ def verify_bayes_tune(request):
             (vw.verify_engine, 'base_engine', 'Base Engine'),
             (vw.verify_github_repo, 'base_repo'),
             (vw.verify_network, 'base_network', 'Base Network', 'base_engine'),
-            (vw.verify_options, 'base_options', 'Threads', 'Base Options'),
-            (vw.verify_options, 'base_options', 'Hash', 'Base Options'),
             (vw.verify_time_control, 'base_time_control', 'Base Time Control'),
         ])
 
