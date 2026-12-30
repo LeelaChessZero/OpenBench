@@ -38,7 +38,7 @@ except ImportError: zstandard = None
 IS_WINDOWS = platform.system() == 'Windows' # Don't touch this
 IS_LINUX   = platform.system() != 'Windows' # Don't touch this
 
-MAX_BUILD_TIME_SECONDS = 120
+MAX_BUILD_TIME_SECONDS = 600
 
 
 class OpenBenchFatalWorkerException(Exception):

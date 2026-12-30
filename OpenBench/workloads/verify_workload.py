@@ -110,7 +110,7 @@ def verify_test_creation(errors, request):
         # Verify the Scaling Mechanisms
         (verify_scale_method   , 'scale_method'),
         (verify_integer        , 'scale_nps', 'Scale NPS'),
-        (verify_greater_than   , 'scale_nps', 'Scale NPS', 0),
+        (verify_greater_than   , 'scale_nps', 'Scale NPS', -1),
 
         # Verify the Machine Settings
         (verify_machine_regex  , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
@@ -154,7 +154,7 @@ def verify_tune_creation(errors, request):
         # Verify the Scaling Mechanisms
         (verify_scale_method   , 'scale_method'),
         (verify_integer        , 'scale_nps', 'Scale NPS'),
-        (verify_greater_than   , 'scale_nps', 'Scale NPS', 0),
+        (verify_greater_than   , 'scale_nps', 'Scale NPS', -1),
 
         # Verify the Machine Settings
         (verify_machine_regex         , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
@@ -220,7 +220,7 @@ def verify_datagen_creation(errors, request):
         # Verify the Scaling Mechanisms
         (verify_scale_method   , 'scale_method'),
         (verify_integer        , 'scale_nps', 'Scale NPS'),
-        (verify_greater_than   , 'scale_nps', 'Scale NPS', 0),
+        (verify_greater_than   , 'scale_nps', 'Scale NPS', -1),
 
         # Verify the Machine Settings
         (verify_machine_regex  , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
