@@ -33,6 +33,14 @@
 
     <div class="workload-container">
 
+    {% if gpu_scale_info.uncalibrated_gpus %}
+        <div class="warning-message w-100 mb-2" style="background-color: #3d3108; border: 1px solid #9B6B0F; border-radius: 6px; padding: 0.6rem 0.9rem; white-space: normal;">
+            <strong>Uncalibrated GPU(s):</strong>
+            {{ gpu_scale_info.uncalibrated_gpus|join:", " }} fell back to <code>1.0&times;</code> speed.
+            <a href="/gpu/scales/">Configure GPU scales &rarr;</a>
+        </div>
+    {% endif %}
+
     <!-- Config panel and actions share one non-wrapping row -->
     <div class="workload-top">
 
@@ -73,7 +81,7 @@
             <tr><td class="td-label">Syzygy ADJ.</td><td>{{workload.syzygy_adj}}</td></tr>
             <tr><td class="td-label">Win ADJ.</td><td>{{workload.win_adj}}</td></tr>
             <tr><td class="td-label">Draw ADJ.</td><td>{{workload.draw_adj}}</td></tr>
-            <tr><td class="td-label">Scaling</td><td>{{workload.scale_method}} {{workload.scale_nps}} NPS</td></tr>
+            <tr><td class="td-label">Scaling</td><td>{% if gpu_scale_info.is_gpu_scaled %}GPU Relative Speed{% if gpu_scale_info.overrides %} ({% for k, v in gpu_scale_info.overrides.items %}{{k}}={{v}}{% if not forloop.last %}, {% endif %}{% endfor %}){% endif %}{% if gpu_scale_info.gpu_regex and gpu_scale_info.gpu_regex != "." %} [GPU: {{gpu_scale_info.gpu_regex}}]{% endif %}{% else %}{{workload.scale_method}} {{workload.scale_nps}} NPS{% endif %}</td></tr>
             <tr><td class="td-label">ISA Regex</td><td>{{workload.isa_regex}}</td></tr>
             <tr><td class="td-label">μ-arch Regex</td><td>{{workload.uarch_regex}}</td></tr>
 

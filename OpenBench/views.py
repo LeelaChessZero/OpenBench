@@ -25,6 +25,7 @@ import django.shortcuts
 import django.contrib.auth
 
 import OpenBench.config
+import OpenBench.gpu.scaling
 import OpenBench.model_utils
 import OpenBench.presets
 import OpenBench.spsa_utils
@@ -484,11 +485,12 @@ def events_errors(request, page=1):
 def machines(request, pk=None):
 
     if pk == None:
-        data = { 'machines' : OpenBench.utils.getRecentMachines() }
+        data = { 'machines' : OpenBench.gpu.scaling.annotate_machines(OpenBench.utils.getRecentMachines()) }
         return render(request, 'machines.html', data)
 
     try:
-        data = { 'machine' : OpenBench.models.Machine.objects.get(id=int(pk)) }
+        machine = OpenBench.gpu.scaling.annotate_machine(OpenBench.models.Machine.objects.get(id=int(pk)))
+        data = { 'machine' : machine }
         return render(request, 'machine.html', data)
 
     except:

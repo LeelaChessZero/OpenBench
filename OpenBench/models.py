@@ -23,7 +23,7 @@ import json
 import os
 import zstandard
 
-from django.db.models import CharField, IntegerField, BigIntegerField, BooleanField, FloatField
+from django.db.models import CharField, IntegerField, BigIntegerField, BooleanField, FloatField, TextField
 from django.db.models import JSONField, ForeignKey, DateTimeField, OneToOneField
 from django.db.models import CASCADE, PROTECT, SET_NULL, Model, TextChoices
 from django.contrib.auth.models import User
@@ -192,6 +192,7 @@ class Test(Model):
         DEV  = 'DEV' , 'DEV'
         BASE = 'BASE', 'BASE'
         BOTH = 'BOTH', 'BOTH'
+        GPU  = 'GPU' , 'GPU'
 
     # Misc information
     author      = CharField(max_length=64)
@@ -498,3 +499,61 @@ class BayesEvaluation(Model):
 
     elo     = FloatField(null=True, blank=True)
     elo_var = FloatField(null=True, blank=True)
+
+class GPUScale(Model):
+
+    pattern  = CharField(max_length=128, unique=True)
+    speed    = FloatField(default=1.0)
+    priority = IntegerField(default=0)
+    notes    = CharField(max_length=256, blank=True, default='')
+
+    def __str__(self):
+        return '%s (%.3fx)' % (self.pattern, self.speed)
+
+class TestGPUScale(Model):
+
+    test      = OneToOneField(Test, on_delete=CASCADE, related_name='gpu_scale_config')
+    overrides = JSONField(default=dict, blank=True)
+    gpu_regex = CharField(max_length=128, default='.')
+
+    def __str__(self):
+        return 'Test #%d GPU Scale' % (self.test_id)
+
+class BenchJob(Model):
+
+    label          = CharField(max_length=128)
+    author         = CharField(max_length=64)
+    engine         = CharField(max_length=64)
+    repo           = CharField(max_length=1024)
+    branch         = CharField(max_length=128)
+    sha            = CharField(max_length=64)
+    network        = CharField(max_length=256, blank=True, default='')
+    netname        = CharField(max_length=256, blank=True, default='')
+    options        = CharField(max_length=512, blank=True, default='')
+    fen            = CharField(max_length=256, blank=True, default='')
+    moves          = TextField(blank=True, default='')
+    go_args        = CharField(max_length=128, default='movetime 10000')
+    warmup_go_args = CharField(max_length=128, default='nodes 1000')
+    gpu_regex      = CharField(max_length=128, default='.')
+    cpu_regex      = CharField(max_length=128, default='.')
+    per_hardware   = BooleanField(default=True)
+    active         = BooleanField(default=True)
+    created        = DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return '[%d] %s (%s)' % (self.id, self.label, self.engine)
+
+class BenchResult(Model):
+
+    job      = ForeignKey(BenchJob, on_delete=CASCADE, related_name='results')
+    machine  = ForeignKey(Machine, on_delete=SET_NULL, null=True, blank=True)
+    gpu_name = CharField(max_length=128, default='Unknown')
+    cpu_name = CharField(max_length=128, default='Unknown')
+    nps      = IntegerField(default=0)
+    nodes    = BigIntegerField(default=0)
+    time_ms  = BigIntegerField(default=0)
+    error    = CharField(max_length=512, blank=True, default='')
+    created  = DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return '%s @ %s: %d nps' % (self.job.label, self.gpu_name, self.nps)

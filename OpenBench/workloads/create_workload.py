@@ -35,6 +35,7 @@ import requests
 
 from django.db import transaction
 
+import OpenBench.gpu.scaling
 import OpenBench.model_utils
 import OpenBench.presets
 import OpenBench.spsa_utils
@@ -169,7 +170,7 @@ def create_new_test(request):
     test.draw_adj          = request.POST['draw_adj']
 
     test.scale_method      = request.POST['scale_method']
-    test.scale_nps         = int(request.POST['scale_nps'])
+    test.scale_nps         = int(request.POST.get('scale_nps') or 0) if test.scale_method == 'GPU' else int(request.POST['scale_nps'])
 
     test.isa_regex         = request.POST['isa_regex']
     test.uarch_regex       = request.POST['uarch_regex']
@@ -194,6 +195,7 @@ def create_new_test(request):
         test.base_netname = Network.objects.get(engine=test.base_engine, sha256=test.base_network).name
 
     test.save()
+    OpenBench.gpu.scaling.save_test_gpu_scale(test, request)
 
     profile = Profile.objects.get(user=request.user)
     profile.tests += 1
@@ -236,7 +238,7 @@ def create_new_tune(request):
     test.draw_adj         = request.POST['draw_adj']
 
     test.scale_method     = request.POST['scale_method']
-    test.scale_nps        = int(request.POST['scale_nps'])
+    test.scale_nps        = int(request.POST.get('scale_nps') or 0) if test.scale_method == 'GPU' else int(request.POST['scale_nps'])
 
     test.isa_regex        = request.POST['isa_regex']
     test.uarch_regex      = request.POST['uarch_regex']
@@ -249,6 +251,7 @@ def create_new_tune(request):
 
     with transaction.atomic():
         test.save()
+        OpenBench.gpu.scaling.save_test_gpu_scale(test, request)
         OpenBench.spsa_utils.create_spsa_run(test, request).save()
 
     profile = Profile.objects.get(user=request.user)
@@ -299,7 +302,7 @@ def create_new_datagen(request):
     test.draw_adj          = request.POST['draw_adj']
 
     test.scale_method      = request.POST['scale_method']
-    test.scale_nps         = int(request.POST['scale_nps'])
+    test.scale_nps         = int(request.POST.get('scale_nps') or 0) if test.scale_method == 'GPU' else int(request.POST['scale_nps'])
 
     test.isa_regex         = request.POST['isa_regex']
     test.uarch_regex       = request.POST['uarch_regex']
@@ -316,6 +319,7 @@ def create_new_datagen(request):
         test.base_netname = Network.objects.get(engine=test.base_engine, sha256=test.base_network).name
 
     test.save()
+    OpenBench.gpu.scaling.save_test_gpu_scale(test, request)
 
     profile = Profile.objects.get(user=request.user)
     profile.tests += 1

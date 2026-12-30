@@ -28,6 +28,8 @@ import random
 import re
 import sys
 
+import OpenBench.gpu.bench
+import OpenBench.gpu.scaling
 import OpenBench.utils
 
 from OpenBench.config import OPENBENCH_CONFIG
@@ -37,6 +39,10 @@ from OpenBench.spsa_utils import spsa_workload_assignment_dict
 from django.db import transaction
 
 def get_workload(request, machine):
+
+    # Dispatch pending GPU benchmark jobs before normal workloads
+    if bench_workload := OpenBench.gpu.bench.get_pending_bench_workload(machine):
+        return { 'workload' : bench_workload }
 
     # Select a workload from the possible ones, if we can
     if not (test := select_workload(request, machine)):
@@ -183,9 +189,12 @@ def valid_machine_regexes(workload, machine):
     # Patterns were verified at creation. Should one still fail to compile, do not
     # let it break assignment for every Machine, and treat it as matching anything
     try:
-        return bool(re.search(workload.isa_regex, isa) and re.search(workload.uarch_regex, uarch))
+        if not (re.search(workload.isa_regex, isa) and re.search(workload.uarch_regex, uarch)):
+            return False
     except re.error:
-        return True
+        pass
+
+    return OpenBench.gpu.scaling.valid_gpu_regex(workload, machine)
 
 def compute_resource_distribution(workloads, machine, has_focus):
 
@@ -241,6 +250,11 @@ def workload_to_dictionary(test, result, machine):
         'scale_method'  : test.scale_method,
         'scale_nps'     : test.scale_nps,
     }
+
+    if test.scale_method == 'GPU':
+        scale_factor, gpu_fallback = OpenBench.gpu.scaling.resolve_scale_factor(test, machine)
+        workload['test']['scale_factor']       = scale_factor
+        workload['test']['gpu_scale_fallback'] = gpu_fallback
 
     # Book could have been deleted after this workload was created
     book = Book.objects.filter(name=test.book_name).first()

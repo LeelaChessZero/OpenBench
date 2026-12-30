@@ -36,6 +36,7 @@ from django.utils import timezone
 import OpenBench.views
 import OpenBench.stats
 from OpenBench.elo_graph import get_elo_graph_data
+from OpenBench.gpu.scaling import get_workload_gpu_info
 from OpenBench.models import *
 
 def view_workload(request, workload, workload_type):
@@ -47,7 +48,8 @@ def view_workload(request, workload, workload_type):
     # aggregate summary is fetched automatically once the page loads.
 
     data = {
-        'workload' : workload,
+        'workload'       : workload,
+        'gpu_scale_info' : get_workload_gpu_info(workload),
     }
 
     if workload_type == 'TEST':
@@ -122,11 +124,13 @@ def fetch_result_summaries(workload):
     by_cpu   = defaultdict(lambda: [0, 0, 0, 0, 0])
     by_isa   = defaultdict(lambda: [0, 0, 0, 0, 0])
     by_uarch = defaultdict(lambda: [0, 0, 0, 0, 0])
+    by_gpu   = defaultdict(lambda: [0, 0, 0, 0, 0])
 
     nps_user  = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     nps_cpu   = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     nps_isa   = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
     nps_uarch = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
+    nps_gpu   = defaultdict(lambda: [0, 0, 0, 0, 0, 0])
 
     def accumulate(bucket, key, values):
         total = bucket[key if key else 'Unknown']
@@ -139,6 +143,7 @@ def fetch_result_summaries(workload):
         cpu   = info.get('cpu_name')
         isa   = info.get('isa_name')
         uarch = info.get('uarch_name')
+        gpu   = info.get('gpu_name')
 
         penta = (row['LL'], row['LD'], row['DD'], row['DW'], row['WW'])
 
@@ -146,6 +151,7 @@ def fetch_result_summaries(workload):
         accumulate(by_cpu,  cpu,  penta);
         accumulate(by_isa,  isa,  penta);
         accumulate(by_uarch, uarch, penta);
+        accumulate(by_gpu,  gpu,  penta);
 
         nodes = (
             row['dev_nodes'], row['dev_time'], row['dev_time_scaled'],
@@ -156,6 +162,7 @@ def fetch_result_summaries(workload):
         accumulate(nps_cpu,  cpu,  nodes)
         accumulate(nps_isa,  isa,  nodes)
         accumulate(nps_uarch, uarch, nodes)
+        accumulate(nps_gpu,  gpu,  nodes)
 
     # Turn a { key: penta } bucket into ready-to-display rows: the penta as a
     # single "(a, b, c, d, e)" string, a point-estimate Elo with its symmetric
@@ -193,4 +200,5 @@ def fetch_result_summaries(workload):
         'cpu_name'   : summarize(by_cpu,  nps_cpu),
         'isa_name'   : summarize(by_isa,  nps_isa),
         'uarch_name' : summarize(by_uarch, nps_uarch),
+        'gpu_name'   : summarize(by_gpu,  nps_gpu),
     }

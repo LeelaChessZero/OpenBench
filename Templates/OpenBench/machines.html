@@ -39,12 +39,14 @@
                 <th class="sortable">System</th>
                 <th class="sortable">ISA</th>
                 <th class="sortable">Microarch</th>
+                <th class="sortable">GPU</th>
+                <th class="sortable">GPU Scale</th>
                 <th class="sortable">Workload</th>
                 <th class="sortable">Threads</th>
                 <th class="sortable">NPS</th>
             </tr>
             <tr class="filter-row">
-                {% for _ in "123456789" %}
+                {% for _ in "12345678901" %}
                     <th><input type="text" placeholder="Search"></th>
                 {% endfor %}
             </tr>
@@ -59,6 +61,8 @@
                 <td>{{machine.info.os_name}}</td>
                 <td>{{machine.info.isa_name}}</td>
                 <td>{{machine.info.uarch_name}}</td>
+                <td>{{machine.gpu_name|default:machine.info.gpu_name|default:"Unknown"}}</td>
+                <td class="numeric" data-sort="{{machine.gpu_speed|default:1|stringformat:'f'}}">{% if machine.gpu_uncalibrated %}<a href="/gpu/scales/" style="color: #EFF891; background-color: #7A4E09; padding: 2px 6px; border-radius: 3px; font-size: 0.8em;" title="No matching GPUScale rule">uncalibrated 1.0&times;</a>{% else %}{{machine.gpu_speed|default:1|floatformat:2}}&times;{% endif %}</td>
                 <td>{% if machine.workload %}<a href="{{machine.workload|workload_url}}">{{machine.workload|workload_pretty_name}}</a>{% else %}None{% endif %}</td>
                 <td class="numeric">{{machine.info.concurrency}}</td>
                 <td class="numeric" data-sort="{{machine.dev_mnps|default:0|stringformat:'f'}}">{{machine.dev_mnps|twoDigitPrecision}}M / {{machine.base_mnps|twoDigitPrecision}}M</td>

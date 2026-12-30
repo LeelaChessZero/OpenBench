@@ -22,6 +22,7 @@ from django.urls import path, re_path
 
 from OpenBench import views
 from OpenBench.bayes import views as bayes_views
+from OpenBench.gpu import views as gpu_views
 
 urlpatterns = [
 
@@ -45,6 +46,8 @@ urlpatterns = [
     re_path(r'^events(?:/(?P<page>\d+))?/$', views.events_actions),
     re_path(r'^errors(?:/(?P<page>\d+))?/$', views.events_errors),
     re_path(r'^machines(?:/(?P<pk>\d+))?/$', views.machines),
+    path(r'gpu/scales/', gpu_views.gpu_scales),
+    path(r'gpu/benchmarks/', gpu_views.gpu_benchmarks),
 
     # Links to create, view or manage Workloads (Tests, Tunes, Datagen)
     re_path(r'^(?P<workload_type>tune|test|datagen)/new/$', views.new_workload),
@@ -84,6 +87,7 @@ urlpatterns = [
     path(r'clientSubmitNPSStats/', views.client_submit_nps_stats),
     path(r'clientHeartbeat/', views.client_heartbeat),
     path(r'clientSubmitPGN/', views.client_submit_pgn),
+    path(r'clientSubmitGPUBench/', gpu_views.client_submit_gpu_bench),
 
     # Nice endpoints, which can be hit from the website or with credentials cleanly
     path(r'api/config/', views.api_configs),

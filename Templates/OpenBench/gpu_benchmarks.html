@@ -1,0 +1,448 @@
+{% extends "OpenBench/base.html" %}
+
+{% block title %}GPU Benchmarks{% endblock %}
+
+{% block scripts %}
+    {{ engine_repos_json|json_script:"json-bench-repos" }}
+    {{ networks|json_script:"json-bench-networks" }}
+
+    <script>
+        function parse_json_payload(id) {
+            const el = document.getElementById(id);
+            if (!el) return {};
+            let val = JSON.parse(el.textContent);
+            if (typeof val === 'string') {
+                try { val = JSON.parse(val); } catch (e) { return {}; }
+            }
+            return val || {};
+        }
+
+        function copy_bench_snippet(btn) {
+            const text = btn.dataset.snippet || '';
+            if (!text) return;
+            const done = () => {
+                const orig = btn.textContent;
+                btn.textContent = 'Copied!';
+                setTimeout(() => { btn.textContent = orig; }, 1200);
+            };
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(done).catch(() => fallback_copy(text, done));
+            } else {
+                fallback_copy(text, done);
+            }
+        }
+
+        function fallback_copy(text, cb) {
+            const area = document.createElement('textarea');
+            area.value = text;
+            document.body.appendChild(area);
+            area.select();
+            try { document.execCommand('copy'); } catch (e) {}
+            document.body.removeChild(area);
+            if (cb) cb();
+        }
+
+        function update_bench_engine_fields() {
+            const engineEl = document.getElementById('bench_engine');
+            const repoEl = document.getElementById('bench_repo');
+            const netEl = document.getElementById('bench_network');
+            if (!engineEl || !repoEl || !netEl) return;
+
+            const repos = parse_json_payload('json-bench-repos');
+            const networks = parse_json_payload('json-bench-networks');
+            const engine = engineEl.value;
+
+            if (repos[engine]) {
+                repoEl.value = repos[engine];
+            }
+
+            netEl.innerHTML = '';
+            const engineNets = networks[engine] || [];
+            let hasDefault = false;
+            for (const net of engineNets) {
+                const opt = document.createElement('option');
+                opt.value = net.sha256;
+                opt.textContent = net.name;
+                if (net.default) {
+                    opt.selected = true;
+                    hasDefault = true;
+                }
+                netEl.appendChild(opt);
+            }
+            const noneOpt = document.createElement('option');
+            noneOpt.value = '';
+            noneOpt.textContent = 'None';
+            if (!hasDefault) noneOpt.selected = true;
+            netEl.appendChild(noneOpt);
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            const engineEl = document.getElementById('bench_engine');
+            if (engineEl) {
+                engineEl.addEventListener('change', update_bench_engine_fields);
+                update_bench_engine_fields();
+            }
+        });
+    </script>
+{% endblock %}
+
+{% block content %}
+
+<style>
+    .bench-section {
+        margin-bottom: 1.75rem;
+        white-space: normal;
+    }
+    .bench-section h3 {
+        color: var(--color-font3);
+        margin-bottom: 0.5rem;
+    }
+    .bench-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 1rem;
+        margin-bottom: 0.75rem;
+        padding: 0.5rem 0.75rem;
+        background-color: var(--color4);
+        border: 1px solid var(--color3);
+        border-radius: 6px;
+        color: var(--color-font1);
+        font-size: 0.9rem;
+    }
+    .bench-controls select {
+        background-color: var(--color2);
+        color: var(--color-font1);
+        border: 1px solid var(--color3);
+        border-radius: 4px;
+        padding: 4px 8px;
+        font-family: "Courier Prime", serif;
+    }
+    .bench-matrix-wrap {
+        overflow-x: auto;
+    }
+    .bench-cell-nps {
+        color: var(--color-font1);
+        font-weight: 600;
+    }
+    .bench-cell-rel {
+        color: #6FB07F;
+        font-size: 0.85em;
+    }
+    .bench-cell-meta {
+        color: var(--color-font2);
+        font-size: 0.75em;
+    }
+    .bench-cell-err {
+        display: inline-block;
+        color: #FA9696;
+        background-color: #6c2020;
+        padding: 1px 5px;
+        border-radius: 3px;
+        font-size: 0.75em;
+        cursor: help;
+    }
+    .bench-ref-row td {
+        background-color: rgba(4, 108, 82, 0.18) !important;
+    }
+    .bench-ref-badge {
+        display: inline-block;
+        color: var(--color-font1);
+        background-color: #046c52;
+        padding: 1px 5px;
+        border-radius: 3px;
+        font-size: 0.75em;
+        margin-left: 4px;
+    }
+    .bench-status-active {
+        color: #6FB07F;
+        font-weight: 600;
+    }
+    .bench-status-inactive {
+        color: var(--color-font2);
+    }
+    .bench-btn-sm {
+        padding: 4px 8px !important;
+        font-size: 12px !important;
+        margin: 2px;
+    }
+</style>
+
+<!-- 1. Benchmark Matrix Section -->
+<div class="bench-section">
+    <h3>GPU Benchmark Matrix</h3>
+
+    <form method="GET" action="/gpu/benchmarks/" class="bench-controls">
+        <label style="cursor: pointer;">
+            <input type="checkbox" name="split_by_cpu" value="1" {% if split_by_cpu %}checked{% endif %} onchange="this.form.submit();">
+            Split by CPU
+        </label>
+
+        {% if matrix.row_keys %}
+        <label>
+            Reference GPU:
+            <select name="ref_gpu" onchange="this.form.submit();">
+                {% for key in matrix.row_keys %}
+                    <option value="{{ key }}" {% if key == matrix.ref_gpu %}selected{% endif %}>{{ key }}</option>
+                {% endfor %}
+            </select>
+        </label>
+        {% endif %}
+
+        <button type="submit" class="anchorbutton btn-blue bench-btn-sm">Update</button>
+        <a href="/gpu/scales/" class="anchorbutton btn-preset bench-btn-sm" style="margin-left: auto;">Manage GPU Scales</a>
+    </form>
+
+    {% if matrix.columns and matrix.rows %}
+    <div class="bench-matrix-wrap">
+        <table class="stripes hoverable w-100">
+            <thead>
+                <tr class="table-header">
+                    <th>GPU</th>
+                    {% if split_by_cpu %}
+                        <th>CPU</th>
+                    {% endif %}
+                    {% for col in matrix.columns %}
+                        <th style="text-align: center; vertical-align: top;">
+                            <div><strong>{{ col.job.label }}</strong></div>
+                            <div style="font-size: 0.75em; color: var(--color-font2); font-weight: normal;">
+                                {{ col.job.engine }} {% if col.job.netname %}/ {{ col.job.netname|truncatechars:18 }}{% endif %}
+                            </div>
+                            <div style="margin-top: 4px;">
+                                {% if col.snippet %}
+                                    <button type="button" class="anchorbutton btn-blue bench-btn-sm"
+                                        data-snippet="{{ col.snippet }}"
+                                        onclick="copy_bench_snippet(this);">Copy Overrides</button>
+                                {% endif %}
+                                {% if can_manage %}
+                                    <form method="POST" action="/gpu/benchmarks/" style="display: inline;"
+                                        onsubmit="return confirm('Sync GPUScale table from {{ col.job.label|escapejs }} using {{ matrix.ref_gpu|escapejs }} as 1.0x reference?');">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="action" value="sync_scales">
+                                        <input type="hidden" name="job_id" value="{{ col.job.id }}">
+                                        <input type="hidden" name="ref_gpu" value="{{ matrix.ref_gpu }}">
+                                        <button type="submit" class="anchorbutton btn-preset bench-btn-sm">Sync to GPUScale</button>
+                                    </form>
+                                {% endif %}
+                            </div>
+                        </th>
+                    {% endfor %}
+                </tr>
+            </thead>
+            <tbody>
+                {% for row in matrix.rows %}
+                    <tr class="{% if row.is_ref %}bench-ref-row{% endif %}">
+                        <td>
+                            {{ row.gpu_name }}
+                            {% if row.is_ref %}<span class="bench-ref-badge">ref</span>{% endif %}
+                        </td>
+                        {% if split_by_cpu %}
+                            <td style="font-size: 0.85em;">{{ row.cpu_name }}</td>
+                        {% endif %}
+                        {% for cell in row.cells %}
+                            <td class="numeric" style="text-align: center;">
+                                {% if cell.nps %}
+                                    <div class="bench-cell-nps">{{ cell.nps }} NPS</div>
+                                    {% if cell.rel_speed != None %}
+                                        <div class="bench-cell-rel">{{ cell.rel_speed|floatformat:2 }}&times;</div>
+                                    {% endif %}
+                                    <div class="bench-cell-meta">n={{ cell.count }}</div>
+                                {% elif not cell.errors %}
+                                    <span style="color: var(--color-font2);">&mdash;</span>
+                                {% endif %}
+                                {% if cell.errors %}
+                                    <div>
+                                        <span class="bench-cell-err" title="{{ cell.last_error }}">
+                                            {{ cell.errors }} err
+                                        </span>
+                                    </div>
+                                {% endif %}
+                            </td>
+                        {% endfor %}
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% else %}
+        <p style="color: var(--color-font2); font-size: 0.9rem;">
+            No benchmark results recorded yet. Create a BenchJob below and workers will automatically run it on their next heartbeat.
+        </p>
+    {% endif %}
+</div>
+
+<!-- 2. Active & Past BenchJobs Table -->
+<div class="bench-section">
+    <h3>Bench Jobs</h3>
+    <div style="overflow-x: auto;">
+        <table class="stripes hoverable wrappable w-100">
+            <thead>
+                <tr class="table-header">
+                    <th>#</th>
+                    <th>Label</th>
+                    <th>Engine</th>
+                    <th>Branch / SHA</th>
+                    <th>Network</th>
+                    <th>Options</th>
+                    <th>Position</th>
+                    <th>Go Args</th>
+                    <th>Regex (GPU / CPU)</th>
+                    <th>Status</th>
+                    <th>Actions</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for job in jobs %}
+                    <tr>
+                        <td class="numeric">{{ job.id }}</td>
+                        <td>
+                            <strong>{{ job.label }}</strong>
+                            <div style="font-size: 0.75em; color: var(--color-font2);">by {{ job.author }}</div>
+                        </td>
+                        <td>{{ job.engine }}</td>
+                        <td>
+                            <div>{{ job.branch }}</div>
+                            <div style="font-size: 0.75em; color: var(--color-font2);"><code>{{ job.sha|slice:":8" }}</code></div>
+                        </td>
+                        <td>{{ job.netname|default:"None" }}</td>
+                        <td class="engine-options">{{ job.options|default:"-" }}</td>
+                        <td style="font-size: 0.85em; white-space: normal; max-width: 220px;">
+                            <div>{% if job.fen %}<code>{{ job.fen|truncatechars:36 }}</code>{% else %}startpos{% endif %}</div>
+                            {% if job.moves %}
+                                <div style="color: var(--color-font2);">moves: <code>{{ job.moves|truncatechars:36 }}</code></div>
+                            {% endif %}
+                        </td>
+                        <td style="font-size: 0.85em;">
+                            <div><code>{{ job.go_args }}</code></div>
+                            {% if job.warmup_go_args %}
+                                <div style="color: var(--color-font2);">warmup: <code>{{ job.warmup_go_args }}</code></div>
+                            {% endif %}
+                        </td>
+                        <td style="font-size: 0.85em;">
+                            <div>GPU: <code>{{ job.gpu_regex }}</code></div>
+                            <div>CPU: <code>{{ job.cpu_regex }}</code></div>
+                            <div style="color: var(--color-font2);">{% if job.per_hardware %}per hardware{% else %}per machine{% endif %}</div>
+                        </td>
+                        <td>
+                            {% if job.active %}
+                                <span class="bench-status-active">Active</span>
+                            {% else %}
+                                <span class="bench-status-inactive">Inactive</span>
+                            {% endif %}
+                        </td>
+                        <td style="white-space: nowrap;">
+                            {% if can_manage or user.username == job.author %}
+                                <form method="POST" action="/gpu/benchmarks/" style="display: inline;">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="toggle">
+                                    <input type="hidden" name="job_id" value="{{ job.id }}">
+                                    <button type="submit" class="anchorbutton btn-yellow bench-btn-sm">
+                                        {% if job.active %}Pause{% else %}Activate{% endif %}
+                                    </button>
+                                </form>
+                                <form method="POST" action="/gpu/benchmarks/" style="display: inline;"
+                                    onsubmit="return confirm('Delete bench job {{ job.label|escapejs }} and all its results?');">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="action" value="delete">
+                                    <input type="hidden" name="job_id" value="{{ job.id }}">
+                                    <button type="submit" class="anchorbutton btn-red bench-btn-sm">Delete</button>
+                                </form>
+                            {% else %}
+                                <span style="color: var(--color-font2);">&mdash;</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% empty %}
+                    <tr>
+                        <td colspan="11" style="text-align: center; color: var(--color-font2);">
+                            No benchmark jobs created yet.
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+</div>
+
+<!-- 3. Create BenchJob Form -->
+{% if can_create %}
+<div class="bench-section">
+    <form method="POST" action="/gpu/benchmarks/">
+        {% csrf_token %}
+        <input type="hidden" name="action" value="create">
+        <div class="form w-100">
+            <div class="col">
+                <h3>Create Bench Job</h3>
+                <div class="row">
+                    <label for="bench_label">Label</label>
+                    <input id="bench_label" name="label" placeholder="e.g. BT4-1024 cuda-auto 10s" required>
+                </div>
+                <div class="row">
+                    <label for="bench_engine">Engine</label>
+                    <select id="bench_engine" name="engine">
+                        {% for engine in engines %}
+                            <option value="{{ engine.name }}">{{ engine.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div class="row">
+                    <label for="bench_repo">Repository</label>
+                    <input id="bench_repo" name="repo" placeholder="https://github.com/..." required>
+                </div>
+                <div class="row">
+                    <label for="bench_branch">Branch</label>
+                    <input id="bench_branch" name="branch" value="master" required>
+                </div>
+                <div class="row">
+                    <label for="bench_sha">Commit SHA</label>
+                    <input id="bench_sha" name="sha" placeholder="Optional (auto-resolved from branch)">
+                </div>
+                <div class="row">
+                    <label for="bench_network">Network</label>
+                    <select id="bench_network" name="network"></select>
+                </div>
+                <div class="row">
+                    <label for="bench_options">UCI Options</label>
+                    <input id="bench_options" name="options" placeholder="e.g. Threads=2 Backend=cuda-auto">
+                </div>
+            </div>
+
+            <div class="col">
+                <h3>Position &amp; Search Settings</h3>
+                <div class="row">
+                    <label for="bench_fen">FEN</label>
+                    <input id="bench_fen" name="fen" placeholder="Blank = startpos">
+                </div>
+                <div class="row">
+                    <label for="bench_moves">UCI Moves</label>
+                    <input id="bench_moves" name="moves" placeholder="Optional, e.g. e2e4 e7e5 g1f3">
+                </div>
+                <div class="row">
+                    <label for="bench_go_args">Go Args</label>
+                    <input id="bench_go_args" name="go_args" value="movetime 10000" required>
+                </div>
+                <div class="row">
+                    <label for="bench_warmup_go_args">Warmup Go Args</label>
+                    <input id="bench_warmup_go_args" name="warmup_go_args" value="nodes 1000">
+                </div>
+                <div class="row">
+                    <label for="bench_gpu_regex">GPU Regex</label>
+                    <input id="bench_gpu_regex" name="gpu_regex" value=".">
+                </div>
+                <div class="row">
+                    <label for="bench_cpu_regex">CPU Regex</label>
+                    <input id="bench_cpu_regex" name="cpu_regex" value=".">
+                </div>
+                <div class="row">
+                    <label for="bench_per_hardware">Per Hardware</label>
+                    <input id="bench_per_hardware" name="per_hardware" type="checkbox" checked style="flex-grow: 0; width: auto;">
+                    <span style="margin-left: 8px; font-size: 0.8rem; color: var(--color-font2);">Once per (GPU, CPU) instead of per machine</span>
+                </div>
+            </div>
+        </div>
+        <input type="submit" class="anchorbutton btn-start mt-3" value="Create Bench Job">
+    </form>
+</div>
+{% endif %}
+
+{% endblock %}
