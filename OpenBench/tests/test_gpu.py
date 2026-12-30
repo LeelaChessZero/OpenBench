@@ -550,11 +550,19 @@ class GPUViewsTests(TestCase):
         self.assertFalse(BenchJob.objects.filter(id=job.id).exists())
 
     def test_upstream_pages_render_with_gpu_context(self):
+        # Include a legacy v57 machine whose info dict has no 'gpu_name' key
+        legacy_info = _make_machine_info('NVIDIA RTX 4080')
+        legacy_info.pop('gpu_name', None)
+        legacy_machine = Machine.objects.create(user=self.user, info=legacy_info)
+
         # /machines/ and /machines/<id>/
         self.assertEqual(self.client.get('/machines/').status_code, 200)
         resp_m = self.client.get('/machines/%d/' % self.machine.id)
         self.assertEqual(resp_m.status_code, 200)
         self.assertContains(resp_m, 'NVIDIA RTX 4080')
+        resp_legacy = self.client.get('/machines/%d/' % legacy_machine.id)
+        self.assertEqual(resp_legacy.status_code, 200)
+        self.assertContains(resp_legacy, 'Unknown')
 
         # /test/new/ and /tune/new/
         resp_tn = self.client.get('/test/new/')
