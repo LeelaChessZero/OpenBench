@@ -203,7 +203,7 @@ class BayesEndToEndWorkflowTests(TestCase):
                     'dev': {'options': self.test_obj.dev_options},
                     'base': {'options': self.test_obj.base_options},
                 },
-                'distribution': {'runner-count': 1, 'rounds-per-runner': 20},
+                'distribution': {'runner-count': 1, 'pairs-per-runner': 20},
                 'spsa': None,
                 'reporting_type': '',
             }
