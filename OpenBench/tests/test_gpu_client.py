@@ -341,7 +341,7 @@ class GPUBenchTests(unittest.TestCase):
 class WorkerGPUScalingTests(unittest.TestCase):
 
     def test_client_version_bumped(self):
-        self.assertEqual(worker.CLIENT_VERSION, 58)
+        self.assertEqual(worker.CLIENT_VERSION, 59)
 
     def test_determine_scale_factor_gpu_short_circuit(self):
         config = SimpleNamespace(
@@ -351,6 +351,8 @@ class WorkerGPUScalingTests(unittest.TestCase):
                     'gpu_scale_fallback': False,
                     'scale_method': 'GPU',
                     'scale_nps': 10000,
+                    'dev': {'scale_nps': 0},
+                    'base': {'scale_nps': 0},
                 }
             }
         )
@@ -361,6 +363,48 @@ class WorkerGPUScalingTests(unittest.TestCase):
         self.assertEqual(factor, (0.5, 0.5))
         bench_mock.assert_not_called()
         report_mock.assert_not_called()
+
+    def test_determine_scale_factor_gpu_vs_cpu(self):
+        config = SimpleNamespace(
+            workload={
+                'test': {
+                    'scale_factor': 0.5,
+                    'gpu_scale_fallback': False,
+                    'scale_method': 'GPU',
+                    'dev': {'scale_nps': 0},
+                    'base': {'scale_nps': 793267},
+                }
+            }
+        )
+        with mock.patch.object(worker, 'safe_run_benchmarks', return_value=1000000) as bench_mock, \
+             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
+            dev_f, base_f = worker.determine_scale_factor(config, 'lc0-bin', 'sf-bin')
+
+        self.assertAlmostEqual(dev_f, 0.5)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
+        bench_mock.assert_called_once_with(config, 'base', 'sf-bin')
+        report_mock.assert_called_once_with(config, 0, 1000000)
+
+    def test_determine_scale_factor_cpu_vs_gpu(self):
+        config = SimpleNamespace(
+            workload={
+                'test': {
+                    'scale_factor': 2.0,
+                    'gpu_scale_fallback': False,
+                    'scale_method': 'GPU',
+                    'dev': {'scale_nps': 793267},
+                    'base': {'scale_nps': 0},
+                }
+            }
+        )
+        with mock.patch.object(worker, 'safe_run_benchmarks', return_value=793267) as bench_mock, \
+             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
+            dev_f, base_f = worker.determine_scale_factor(config, 'sf-bin', 'lc0-bin')
+
+        self.assertAlmostEqual(dev_f, 1.0)
+        self.assertAlmostEqual(base_f, 2.0)
+        bench_mock.assert_called_once_with(config, 'dev', 'sf-bin')
+        report_mock.assert_called_once_with(config, 793267, 0)
 
     def test_determine_scale_factor_gpu_fallback(self):
         config = SimpleNamespace(

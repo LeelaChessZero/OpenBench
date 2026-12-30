@@ -65,7 +65,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 58 # Client version to send to the Server
+CLIENT_VERSION   = 59 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -1090,14 +1090,31 @@ def compute_scale_factors(workload, dev_nps, base_nps):
 
 def determine_scale_factor(config, dev_name, base_name):
 
-    # Server-assigned GPU relative speed scale factor skips local CPU benchmarking
+    # Server-assigned GPU relative speed scale factor applies to GPU sides (scale_nps == 0)
     if config.workload['test'].get('scale_factor') is not None:
-        factor = float(config.workload['test']['scale_factor'])
+        gpu_factor = float(config.workload['test']['scale_factor'])
+        dev_ref    = config.workload['test'].get('dev',  {}).get('scale_nps')
+        base_ref   = config.workload['test'].get('base', {}).get('scale_nps')
+        dev_cpu    = bool(dev_ref  and dev_ref  > 0)
+        base_cpu   = bool(base_ref and base_ref > 0)
+
         if config.workload['test'].get('gpu_scale_fallback'):
-            print ('\nScale Factor (GPU Fallback - uncalibrated): %.4f' % (factor))
+            print ('\nScale Factor (GPU Fallback - uncalibrated): %.4f' % (gpu_factor))
         else:
-            print ('\nScale Factor (Server GPU): %.4f' % (factor))
-        return factor, factor
+            print ('\nScale Factor (Server GPU): %.4f' % (gpu_factor))
+
+        if not dev_cpu and not base_cpu:
+            return gpu_factor, gpu_factor
+
+        dev_nps  = safe_run_benchmarks(config, 'dev' , dev_name ) if dev_cpu  else 0
+        base_nps = safe_run_benchmarks(config, 'base', base_name) if base_cpu else 0
+        ServerReporter.report_nps(config, dev_nps, base_nps)
+
+        dev_factor  = (dev_ref  / dev_nps ) if dev_cpu  else gpu_factor
+        base_factor = (base_ref / base_nps) if base_cpu else gpu_factor
+        print ('\nScale Factor (Dev ): %.4f' % (dev_factor))
+        print ('Scale Factor (Base): %.4f' % (base_factor))
+        return dev_factor, base_factor
 
     # Run the benchmarks and compute the scaling NPS value
     dev_nps  = safe_run_benchmarks(config, 'dev' , dev_name )

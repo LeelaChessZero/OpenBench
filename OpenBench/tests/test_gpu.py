@@ -208,6 +208,59 @@ class GPUScalingUnitTests(TestCase):
         wl_base = workload_to_dictionary(base_test, res_base, m_4090)
         self.assertNotIn('scale_factor', wl_base['test'])
 
+    def test_gpu_vs_cpu_workload_to_dictionary(self):
+        GPUScale.objects.create(pattern='RTX 4090', speed=2.0, priority=1)
+        leela_cfg = EngineConfig.objects.create(
+            name='Leela',
+            source='https://github.com/LeelaChessZero/lc0',
+            nps=0,
+            build_path='src',
+            build_compilers='g++',
+            build_cpuflags='POPCNT',
+            build_systems='Linux',
+        )
+        sf_cfg = EngineConfig.objects.create(
+            name='Stockfish',
+            source='https://github.com/AndyGrant/Stockfish',
+            nps=793267,
+            build_path='src',
+            build_compilers='g++',
+            build_cpuflags='POPCNT',
+            build_systems='Linux',
+        )
+        test = Test.objects.create(
+            author='tester',
+            book_name='UHO.epd',
+            dev=self.dev,
+            dev_repo=leela_cfg.source,
+            dev_engine='Leela',
+            dev_options='Threads=1 Hash=64',
+            dev_time_control='10.0+0.10',
+            base=self.base,
+            base_repo=sf_cfg.source,
+            base_engine='Stockfish',
+            base_options='Threads=1 Hash=64',
+            base_time_control='10.0+0.10',
+            workload_size=8,
+            priority=0,
+            throughput=100,
+            scale_method='GPU',
+            scale_nps=0,
+            approved=True,
+        )
+        m_4090 = Machine.objects.create(
+            user=self.user,
+            info=_make_machine_info('NVIDIA GeForce RTX 4090', supported=['Leela', 'Stockfish']),
+        )
+        res = Result.objects.create(test=test, machine=m_4090)
+        wl = workload_to_dictionary(test, res, m_4090)
+
+        self.assertEqual(wl['test']['scale_method'], 'GPU')
+        self.assertAlmostEqual(wl['test']['scale_factor'], 0.5)
+        self.assertFalse(wl['test']['gpu_scale_fallback'])
+        self.assertEqual(wl['test']['dev']['scale_nps'], 0)
+        self.assertEqual(wl['test']['base']['scale_nps'], 793267)
+
     def test_verify_gpu_scale_skips_scale_nps(self):
         rf = RequestFactory()
         post_data = {

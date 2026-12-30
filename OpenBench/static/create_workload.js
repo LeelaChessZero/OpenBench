@@ -82,8 +82,10 @@ function change_engine(engine, target, type) {
     if (target == 'dev' && (type == 'TEST' || type == 'DATAGEN'))
         set_engine(engine, 'base');
 
+    const dev_engine = get_dev_engine();
+    const is_gpu = engines[dev_engine] && engines[dev_engine].nps === 0;
     set_option('scale_nps', engines[engine].nps);
-    set_option('scale_method', type == 'TUNE' ? 'DEV' : 'BASE');
+    set_option('scale_method', is_gpu ? 'GPU' : (type == 'TUNE' ? 'DEV' : 'BASE'));
 }
 
 function set_option(option_name, option_value) {
@@ -113,6 +115,8 @@ function set_option(option_name, option_value) {
         for (let i = 0; i < element.options.length; i++)
             if (element.options[i].text === option_value || element.options[i].value === option_value)
                 element.value = element.options[i].value;
+        if (option_name == 'scale_method')
+            element.dispatchEvent(new Event('change'));
     }
 }
 
