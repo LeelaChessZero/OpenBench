@@ -48,10 +48,23 @@ class PerSideScalingTests(SimpleTestCase):
         self.assertEqual((dev_f, base_f), (1.0, 1.0))
 
     def test_cpu_vs_gpu_scaled_dev_unscaled_base(self):
-        wl = self._workload(dev_ref=793267, base_ref=0, scale_nps=793267, scale_method='BASE')
+        wl = self._workload(dev_ref=793267, base_ref=0, scale_nps=0, scale_method='BASE')
         dev_f, base_f = self.compute_scale_factors(wl, dev_nps=1000000, base_nps=20000)
         self.assertAlmostEqual(dev_f, 793267 / 1000000)
         self.assertEqual(base_f, 1.0)
+
+    def test_gpu_explicit_scale_nps_opts_in(self):
+        # Mixed CPU vs GPU with explicit scale_nps > 0 scales GPU side by scale_nps / measured_nps
+        wl_mixed = self._workload(dev_ref=793267, base_ref=0, scale_nps=6250, scale_method='BASE')
+        dev_f, base_f = self.compute_scale_factors(wl_mixed, dev_nps=1000000, base_nps=25000)
+        self.assertAlmostEqual(dev_f, 793267 / 1000000)
+        self.assertAlmostEqual(base_f, 6250 / 25000)
+
+        # GPU vs GPU with explicit scale_nps > 0 uses classic scale_method logic
+        wl_gpu = self._workload(dev_ref=0, base_ref=0, scale_nps=6250, scale_method='BASE')
+        dev_f, base_f = self.compute_scale_factors(wl_gpu, dev_nps=30000, base_nps=25000)
+        self.assertAlmostEqual(dev_f, 6250 / 25000)
+        self.assertAlmostEqual(base_f, 6250 / 25000)
 
     def test_cpu_vs_cpu_preserves_shared_scale_method(self):
         wl_base = self._workload(dev_ref=793267, base_ref=793267, scale_nps=800000, scale_method='BASE')
