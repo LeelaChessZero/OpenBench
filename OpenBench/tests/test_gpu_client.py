@@ -341,7 +341,7 @@ class GPUBenchTests(unittest.TestCase):
 class WorkerGPUScalingTests(unittest.TestCase):
 
     def test_client_version_bumped(self):
-        self.assertEqual(worker.CLIENT_VERSION, 59)
+        self.assertEqual(worker.CLIENT_VERSION, 60)
 
     def test_determine_scale_factor_gpu_short_circuit(self):
         config = SimpleNamespace(
@@ -452,6 +452,57 @@ class WorkerGPUScalingTests(unittest.TestCase):
         with mock.patch.object(worker.gpu_detector, 'detect_gpu', return_value='NVIDIA L40S'):
             cfg.determine_gpu()
         self.assertEqual(cfg.gpu_name, 'NVIDIA L40S')
+
+    def _make_classic_workload(self, dev_ref, base_ref, scale_nps, scale_method='BASE'):
+        return {
+            'test': {
+                'scale_nps': scale_nps,
+                'scale_method': scale_method,
+                'dev': {'scale_nps': dev_ref},
+                'base': {'scale_nps': base_ref},
+            }
+        }
+
+    def test_compute_scale_factors_gpu_vs_gpu_unscaled(self):
+        wl = self._make_classic_workload(0, 0, scale_nps=0, scale_method='BASE')
+        self.assertEqual(worker.compute_scale_factors(wl, 10000, 12500), (1.0, 1.0))
+
+    def test_compute_scale_factors_gpu_vs_gpu_explicit_scale_nps(self):
+        # BASE
+        wl_base = self._make_classic_workload(0, 0, scale_nps=6250, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl_base, 10000, 12500)
+        self.assertAlmostEqual(dev_f, 0.5)
+        self.assertAlmostEqual(base_f, 0.5)
+
+        # DEV
+        wl_dev = self._make_classic_workload(0, 0, scale_nps=6250, scale_method='DEV')
+        dev_f, base_f = worker.compute_scale_factors(wl_dev, 10000, 12500)
+        self.assertAlmostEqual(dev_f, 0.625)
+        self.assertAlmostEqual(base_f, 0.625)
+
+        # BOTH
+        wl_both = self._make_classic_workload(0, 0, scale_nps=6250, scale_method='BOTH')
+        dev_f, base_f = worker.compute_scale_factors(wl_both, 10000, 12500)
+        self.assertAlmostEqual(dev_f, (0.625 + 0.5) / 2)
+        self.assertAlmostEqual(base_f, (0.625 + 0.5) / 2)
+
+    def test_compute_scale_factors_gpu_vs_cpu_unscaled_gpu(self):
+        wl = self._make_classic_workload(0, 793267, scale_nps=0, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl, 12500, 1000000)
+        self.assertEqual(dev_f, 1.0)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
+
+    def test_compute_scale_factors_gpu_vs_cpu_explicit_scale_nps(self):
+        wl = self._make_classic_workload(0, 793267, scale_nps=6250, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl, 12500, 1000000)
+        self.assertAlmostEqual(dev_f, 6250 / 12500)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
+
+    def test_compute_scale_factors_cpu_vs_cpu_unchanged(self):
+        wl = self._make_classic_workload(793267, 793267, scale_nps=793267, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl, 1500000, 1000000)
+        self.assertAlmostEqual(dev_f, 793267 / 1000000)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
 
 
 if __name__ == '__main__':

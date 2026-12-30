@@ -65,7 +65,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 59 # Client version to send to the Server
+CLIENT_VERSION   = 60 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -1048,21 +1048,25 @@ def find_pgn_error(reason, command):
 
 def compute_scale_factors(workload, dev_nps, base_nps):
 
-    # Per-engine scale_nps: 0 means unscaled (e.g. GPU engines); >0 scales by bench NPS.
-    # When both sides have scale_nps > 0, keep a single shared factor via scale_method
-    # so same-engine speed optimizations are not penalized.
-    dev_ref  = workload['test']['dev'].get('scale_nps')
-    base_ref = workload['test']['base'].get('scale_nps')
+    # Per-engine scale_nps: 0 means GPU/unscaled by default; >0 scales by bench NPS.
+    # For mixed GPU/CPU tests, scale each side independently (GPU side uses test.scale_nps
+    # if explicitly nonzero, else 1.0). When both sides are GPU or both are CPU, fall
+    # through to test.scale_nps + scale_method (returning 1.0 if scale_nps <= 0).
+    dev_ref   = workload['test']['dev'].get('scale_nps')
+    base_ref  = workload['test']['base'].get('scale_nps')
+    scale_nps = workload['test']['scale_nps']
 
-    if dev_ref == 0 or base_ref == 0:
-        dev_factor  = 1.0 if dev_ref  == 0 else (dev_ref  / dev_nps)
-        base_factor = 1.0 if base_ref == 0 else (base_ref / base_nps)
+    if (dev_ref == 0) != (base_ref == 0):
+        gpu_ref     = scale_nps if (scale_nps and scale_nps > 0) else 0
+        dev_target  = gpu_ref if dev_ref  == 0 else dev_ref
+        base_target = gpu_ref if base_ref == 0 else base_ref
+        dev_factor  = (dev_target  / dev_nps ) if dev_target  else 1.0
+        base_factor = (base_target / base_nps) if base_target else 1.0
         print ('\nScale Factor (Dev ): %.4f' % (dev_factor))
         print ('Scale Factor (Base): %.4f' % (base_factor))
         return dev_factor, base_factor
 
-    scale_nps = workload['test']['scale_nps']
-    if scale_nps <= 0:
+    if not scale_nps or scale_nps <= 0:
         print ('\nScale Factor (Unscaled): 1.0000')
         return 1.0, 1.0
 
