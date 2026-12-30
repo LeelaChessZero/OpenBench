@@ -89,7 +89,7 @@ class OptionalThreadsAndHashTests(SimpleTestCase):
             test = self._make_test(dev_options=dev_opts, base_options=base_opts)
             dist = game_distribution(test, machine)
             self.assertEqual(dist['concurrency-per'], 1)
-            self.assertEqual(dist['rounds-per-runner'], 8)
+            self.assertEqual(dist['pairs-per-runner'], 8)
             self.assertGreaterEqual(dist['runner-count'], 1)
 
     def test_long_stat_blocks_omit_absent_threads_and_hash(self):

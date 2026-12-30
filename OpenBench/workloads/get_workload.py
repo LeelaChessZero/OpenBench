@@ -302,11 +302,11 @@ def workload_to_dictionary(test, result, machine):
         workload['test']['book_seed' ] = test.id
         workload['test']['book_index'] = test.book_index
 
-        runner_cnt    = workload['distribution']['runner-count']
-        pairs_per_cnt = workload['distribution']['rounds-per-runner']
-        per_opening   = 2 if (test.test_mode == 'DATAGEN' and not test.play_reverses) else 1
+        runner_cnt        = workload['distribution']['runner-count']
+        pairs_per_cnt     = workload['distribution']['pairs-per-runner']
+        openings_per_pair = 2 if (test.test_mode == 'DATAGEN' and not test.play_reverses) else 1
 
-        test.book_index += runner_cnt * pairs_per_cnt * per_opening
+        test.book_index += runner_cnt * pairs_per_cnt * openings_per_pair
 
         if test.test_mode == 'DATAGEN':
             workload['test']['genfens_seeds'] = [
@@ -357,5 +357,5 @@ def game_distribution(test, machine):
     return {
         'runner-count'      : runner_count,
         'concurrency-per'   : 1,
-        'rounds-per-runner' : test.workload_size,
+        'pairs-per-runner'  : test.workload_size,
     }

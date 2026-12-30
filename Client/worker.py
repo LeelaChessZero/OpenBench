@@ -63,7 +63,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 55 # Client version to send to the Server
+CLIENT_VERSION   = 57 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -452,15 +452,31 @@ class MatchRunner:
     @staticmethod
     def concurrency_settings(config):
 
-        is_datagen      = config.workload['test']['type'] == 'DATAGEN'
-        no_reverse      = is_datagen and not config.workload['test']['play_reverses']
-        games_per_round = 1 if no_reverse else 2
+        # Each round uses a single opening. Normally a round is a pair of games,
+        # but DATAGEN without play_reverses plays one game per opening, per round
+
+        games_per_round = 1 if MatchRunner.no_reverses(config) else 2
 
         return '-concurrency %d -rounds %d -games %d' % (
             config.workload['distribution']['concurrency-per'],
-            config.workload['distribution']['rounds-per-runner'],
+            MatchRunner.rounds_per_runner(config),
             games_per_round,
         )
+
+    @staticmethod
+    def no_reverses(config):
+
+        # Only DATAGEN may skip playing the reverse of each opening
+        is_datagen = config.workload['test']['type'] == 'DATAGEN'
+        return is_datagen and not config.workload['test']['play_reverses']
+
+    @staticmethod
+    def rounds_per_runner(config):
+
+        # Server assigns pairs. One opening per round, and a round is a pair,
+        # unless we are in DATAGEN without reverses, where a round is one game
+        pairs = config.workload['distribution']['pairs-per-runner']
+        return pairs * (2 if MatchRunner.no_reverses(config) else 1)
 
     @staticmethod
     def adjudication_settings(config):
@@ -491,10 +507,9 @@ class MatchRunner:
         # DATAGEN creates their own book
         if config.workload['test']['type'] == 'DATAGEN':
 
-            # -repeat might not be applied, so handle the book offsets
-            no_reverse = not config.workload['test']['play_reverses']
-            pairs      = config.workload['distribution']['rounds-per-runner']
-            start      = 1 + runner_idx * pairs
+            # One opening per round, and some runners may not play reverses
+            rounds = MatchRunner.rounds_per_runner(config)
+            start  = 1 + (runner_idx * rounds)
             return '-openings file=Books/openbench.genfens.epd format=epd order=sequential start=%d' % (start)
 
         # Can handle EPD and PGN Books, which must be specified
@@ -502,7 +517,7 @@ class MatchRunner:
         book_suffix = book_name.split('.')[-1]
 
         # Start position is determined partially by runner index
-        pairs = config.workload['distribution']['rounds-per-runner']
+        pairs = config.workload['distribution']['pairs-per-runner']
         start = config.workload['test']['book_index'] + runner_idx * pairs
 
         return '-openings file=Books/%s format=%s order=random start=%d -srand %d' % (
@@ -786,7 +801,7 @@ class ResultsReporter(object):
 
         is_datagen      = self.config.workload['test']['type'] == 'DATAGEN'
         no_reverse      = is_datagen and not self.config.workload['test']['play_reverses']
-        rounds = self.config.workload['distribution']['rounds-per-runner']
+        rounds = self.config.workload['distribution']['pairs-per-runner']
         rounds *= 2 if not no_reverse else 1
         for x in range(runner_cnt):
 
@@ -1273,12 +1288,12 @@ def complete_workload(config):
     # Server knows how many copies of the match runner we should run
     runner_cnt      = config.workload['distribution']['runner-count']
     concurrency_per = config.workload['distribution']['concurrency-per']
-    rounds_per      = config.workload['distribution']['rounds-per-runner']
+    pairs_per       = config.workload['distribution']['pairs-per-runner']
 
     print () # Record this information
     print ('%d match runner copies' % (runner_cnt))
     print ('%d concurrent games per copy' % (concurrency_per))
-    print ('%d total rounds per match runner copy\n' % (rounds_per))
+    print ('%d total pairs per match runner copy\n' % (pairs_per))
 
     # Launch and manage all of the match runner workers
     with ThreadPoolExecutor(max_workers=runner_cnt) as executor:
@@ -1516,6 +1531,7 @@ def parse_arguments(client_args):
     p.add_argument('-T', '--threads' , help='Total Threads'               , required=True      )
     p.add_argument('-N', '--nsockets', help='Number of Sockets'           , required=True      )
     p.add_argument('-I', '--identity', help='Machine pseudonym'           , required=False     )
+    p.add_argument(      '--node'    , help='Name of the host Node'       , required=False     )
     p.add_argument(      '--syzygy'  , help='Syzygy WDL'                  , required=False     )
     p.add_argument(      '--fleet'   , help='Fleet Mode'                  , action='store_true')
     p.add_argument(      '--noisy'   , help='Reject time-based workloads' , action='store_true')
