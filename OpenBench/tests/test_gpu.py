@@ -417,6 +417,15 @@ class GPUBenchmarkTests(TestCase):
         self.assertIn('RTX 4090=1.0000', matrix['columns'][0]['snippet'])
         self.assertIn('RTX 3090=0.5000', matrix['columns'][0]['snippet'])
 
+        # Transposed aliases: job_rows x gpu_columns
+        self.assertEqual(len(matrix['job_rows']), 1)
+        self.assertEqual(len(matrix['gpu_columns']), 2)
+        jr_cells = {c['gpu_name']: c for c in matrix['job_rows'][0]['cells']}
+        self.assertEqual(jr_cells['RTX 4090']['nps'], 40000)
+        self.assertTrue(jr_cells['RTX 4090']['is_ref'])
+        self.assertAlmostEqual(jr_cells['RTX 3090']['rel_speed'], 0.5)
+        self.assertEqual(jr_cells['RTX 3090']['errors'], 1)
+
         # split_by_cpu separates RTX 4090 on CPU-A vs CPU-B
         split_matrix = build_bench_matrix([job], split_by_cpu=True)
         self.assertEqual(len(split_matrix['rows']), 3)

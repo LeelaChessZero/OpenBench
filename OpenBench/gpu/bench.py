@@ -155,45 +155,25 @@ def build_bench_matrix(jobs, split_by_cpu=False, ref_gpu=None):
             ref_val = max(col_vals) if col_vals else None
         col_ref_nps[job.id] = ref_val
 
-    # Build columns with override snippets
+    # Build columns (one per BenchJob) with override snippets and per-GPU cells
     columns = []
     for job in job_list:
         ref_val = col_ref_nps[job.id]
         snippet_lines = []
-        if ref_val and ref_val > 0:
-            seen_gpus = set()
-            for rk in row_keys:
-                gpu_name = row_meta[rk][0]
-                if not split_by_cpu:
-                    pattern = gpu_name
-                else:
-                    pattern = gpu_name
-                    if pattern in seen_gpus:
-                        continue
-                nps_val = medians.get((rk, job.id))
-                if nps_val is not None and nps_val > 0:
-                    seen_gpus.add(pattern)
-                    snippet_lines.append('%s=%.4f' % (pattern, nps_val / ref_val))
-
-        columns.append({
-            'job': job,
-            'snippet': '\n'.join(snippet_lines),
-            'ref_nps': float(ref_val) if ref_val is not None else None,
-        })
-
-    # Build rows
-    rows = []
-    for rk in row_keys:
-        gpu_name, cpu_name = row_meta[rk]
-        cells = []
-        for job in job_list:
+        job_cells = []
+        seen_gpus = set()
+        for rk in row_keys:
+            gpu_name, cpu_name = row_meta[rk]
             b = buckets.get((rk, job.id))
             nps_val = medians.get((rk, job.id))
-            ref_val = col_ref_nps[job.id]
             rel_speed = (nps_val / ref_val) if (nps_val is not None and ref_val and ref_val > 0) else None
             errors_list = b['errors'] if b else []
-            cells.append({
+
+            job_cells.append({
                 'job_id': job.id,
+                'gpu_name': gpu_name,
+                'cpu_name': cpu_name,
+                'is_ref': (rk == resolved_ref),
                 'nps': nps_val,
                 'rel_speed': rel_speed,
                 'count': len(b['nps']) if b else 0,
@@ -201,6 +181,23 @@ def build_bench_matrix(jobs, split_by_cpu=False, ref_gpu=None):
                 'last_error': errors_list[-1] if errors_list else '',
             })
 
+            if ref_val and ref_val > 0 and nps_val is not None and nps_val > 0:
+                if not split_by_cpu or gpu_name not in seen_gpus:
+                    seen_gpus.add(gpu_name)
+                    snippet_lines.append('%s=%.4f' % (gpu_name, nps_val / ref_val))
+
+        columns.append({
+            'job': job,
+            'snippet': '\n'.join(snippet_lines),
+            'ref_nps': float(ref_val) if ref_val is not None else None,
+            'cells': job_cells,
+        })
+
+    # Build rows (one per GPU or GPU x CPU)
+    rows = []
+    for row_idx, rk in enumerate(row_keys):
+        gpu_name, cpu_name = row_meta[rk]
+        cells = [col['cells'][row_idx] for col in columns]
         rows.append({
             'key': rk,
             'gpu_name': gpu_name,
@@ -212,6 +209,8 @@ def build_bench_matrix(jobs, split_by_cpu=False, ref_gpu=None):
     return {
         'columns': columns,
         'rows': rows,
+        'job_rows': columns,
+        'gpu_columns': rows,
         'ref_gpu': resolved_ref,
         'row_keys': row_keys,
     }
