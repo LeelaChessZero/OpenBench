@@ -1,0 +1,50 @@
+<div class="row gpu-scale-field">
+    <label for="gpu_regex"> GPU Regex </label>
+    <input value="." data-default="." id="gpu_regex" name="gpu_regex">
+</div>
+<div class="row gpu-scale-field">
+    <label for="gpu_scales"> GPU Scales </label>
+    <textarea id="gpu_scales" name="gpu_scales" data-default="" rows="3"
+        placeholder="RTX 4090=1.0&#10;RTX 3090=0.5"></textarea>
+</div>
+<div class="row gpu-scale-field" id="gpu-scales-hint-row">
+    <label></label>
+    <div style="flex-grow: 1; font-size: 0.8rem; color: var(--color-font2); white-space: normal;">
+        Optional per-workload relative speed overrides (<code>pattern=speed</code> per line or JSON). Leave blank to use <a href="/gpu/scales/">DB defaults</a>.
+    </div>
+</div>
+
+<script>
+    (function () {
+        function update_gpu_scale_fields() {
+            const methodEl = document.getElementById('scale_method');
+            const npsEl = document.getElementById('scale_nps');
+            if (!methodEl || !npsEl) return;
+
+            const isGpu = methodEl.value === 'GPU';
+            const npsRow = npsEl.closest('.row');
+            if (npsRow) {
+                npsRow.style.opacity = isGpu ? '0.45' : '';
+            }
+            npsEl.required = !isGpu;
+
+            document.querySelectorAll('.gpu-scale-field').forEach(el => {
+                el.style.outline = isGpu && el.querySelector('textarea') ? '1px solid #046c52' : '';
+                el.style.borderRadius = isGpu && el.querySelector('textarea') ? '4px' : '';
+            });
+        }
+
+        document.addEventListener('DOMContentLoaded', function () {
+            const methodEl = document.getElementById('scale_method');
+            if (methodEl) {
+                methodEl.addEventListener('change', update_gpu_scale_fields);
+            }
+            const presetButtons = document.getElementById('test-mode-buttons');
+            if (presetButtons) {
+                presetButtons.addEventListener('click', () => setTimeout(update_gpu_scale_fields, 0));
+            }
+            update_gpu_scale_fields();
+        });
+        window.addEventListener('pageshow', update_gpu_scale_fields);
+    })();
+</script>

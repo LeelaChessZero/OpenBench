@@ -169,6 +169,8 @@ async function fetch_summary(workload_id) {
 
             append_summary_section(table, 'User',      data.summary.user);
             append_summary_section(table, 'CPU',       data.summary.cpu_name, format_cpu_name);
+            if (data.summary.gpu_name && data.summary.gpu_name.length)
+                append_summary_section(table, 'GPU',   data.summary.gpu_name);
             append_summary_section(table, 'ISA',       data.summary.isa_name);
             append_summary_section(table, 'Microarch', data.summary.uarch_name);
 
@@ -197,6 +199,7 @@ function build_speed_report(summary) {
 
     const sections = [
         ['CPU',       summary.cpu_name, format_cpu_name],
+        ...(summary.gpu_name ? [['GPU', summary.gpu_name, null]] : []),
         ['ISA',       summary.isa_name, null],
         ['Microarch', summary.uarch_name, null],
     ];

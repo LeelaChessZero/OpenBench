@@ -50,6 +50,8 @@ from concurrent.futures import ThreadPoolExecutor
 
 import bench
 import genfens
+import gpu_bench
+import gpu_detector
 import isa_detector
 import pgn_util
 import uarch_detector
@@ -63,7 +65,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 57 # Client version to send to the Server
+CLIENT_VERSION   = 58 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -87,6 +89,7 @@ class Configuration:
         self.git_tokens     = {}
         self.cpu_flags      = []
         self.cpu_name       = ''
+        self.gpu_name       = ''
         self.isa_name       = ''
         self.uarch_name     = ''
         self.os_name        = platform.system()
@@ -122,6 +125,7 @@ class Configuration:
         self.noisy       = args.noisy    if args.noisy    else False
         self.focus       = args.focus    if args.focus    else []
         self.only        = args.only     if args.only     else []
+        self.gpu_override = getattr(args, 'gpu', None)
         self.cli_options = args.cli_options
 
     def check_requirements(self):
@@ -252,6 +256,13 @@ class Configuration:
         # Match the machine to a micro-architecture using the CPU's family and model
         self.uarch_name = uarch_detector.detect_uarch()
         print('Found   | %s' % (self.uarch_name))
+
+    def determine_gpu(self):
+
+        print('\nDetermining GPU...')
+
+        self.gpu_name = self.gpu_override if self.gpu_override else gpu_detector.detect_gpu()
+        print('Found   | %s' % (self.gpu_name))
 
     def determine_huge_pages(self):
 
@@ -1079,6 +1090,15 @@ def compute_scale_factors(workload, dev_nps, base_nps):
 
 def determine_scale_factor(config, dev_name, base_name):
 
+    # Server-assigned GPU relative speed scale factor skips local CPU benchmarking
+    if config.workload['test'].get('scale_factor') is not None:
+        factor = float(config.workload['test']['scale_factor'])
+        if config.workload['test'].get('gpu_scale_fallback'):
+            print ('\nScale Factor (GPU Fallback - uncalibrated): %.4f' % (factor))
+        else:
+            print ('\nScale Factor (Server GPU): %.4f' % (factor))
+        return factor, factor
+
     # Run the benchmarks and compute the scaling NPS value
     dev_nps  = safe_run_benchmarks(config, 'dev' , dev_name )
     base_nps = safe_run_benchmarks(config, 'base', base_name)
@@ -1175,6 +1195,7 @@ def server_configure_worker(config):
     config.scan_for_cpu_flags(data)      # For executing binaries
     config.determine_isa()               # Stockfish-style ISA of this machine
     config.determine_uarch()             # Micro-architecture of this machine, e.g. zen4
+    config.determine_gpu()               # GPU model of this machine, or Unknown
     config.determine_huge_pages()        # Transparent Huge Pages mode of this machine
     config.machine_id = None             # None, until registration occurs for a session
 
@@ -1183,6 +1204,7 @@ def server_configure_worker(config):
         'tokens'         : config.git_tokens,     # Key: Engine, Value: True, for tokens we have
         'cpu_flags'      : config.cpu_flags,      # List of CPU flags found in the Client or Server
         'cpu_name'       : config.cpu_name,       # Raw CPU name as per py-cpuinfo
+        'gpu_name'       : config.gpu_name,       # Detected GPU model or --gpu override
         'isa_name'       : config.isa_name,       # Stockfish-style ISA, e.g. x86-64-avx2
         'uarch_name'     : config.uarch_name,     # Micro-architecture, e.g. zen4, or Unknown
         'os_name'        : config.os_name,        # Should be Windows, Linux, or Darwin
@@ -1252,16 +1274,24 @@ def server_request_workload(config):
 
     # Log the start of a new Workload
     if 'workload' in response:
-        dev_engine  = response['workload']['test']['dev' ]['engine']
-        dev_name    = response['workload']['test']['dev' ]['name'  ]
-        base_engine = response['workload']['test']['base']['engine']
-        base_name   = response['workload']['test']['base']['name'  ]
-        print('Workload [%s] %s vs [%s] %s\n' % (dev_engine, dev_name, base_engine, base_name))
+        if response['workload']['test'].get('type') == 'GPU_BENCH':
+            print('Workload [GPU_BENCH] %s\n' % (response['workload'].get('bench_job', {}).get('label', '')))
+        else:
+            dev_engine  = response['workload']['test']['dev' ]['engine']
+            dev_name    = response['workload']['test']['dev' ]['name'  ]
+            base_engine = response['workload']['test']['base']['engine']
+            base_name   = response['workload']['test']['base']['name'  ]
+            print('Workload [%s] %s vs [%s] %s\n' % (dev_engine, dev_name, base_engine, base_name))
 
     config.workload = response.get('workload', None)
 
 
 def complete_workload(config):
+
+    # GPU benchmark jobs run a single UCI benchmark and report back
+    if config.workload['test'].get('type') == 'GPU_BENCH':
+        gpu_bench.complete_bench_job(config, safe_download_network_weights, safe_download_engine, ServerReporter)
+        return
 
     # Download the opening book, throws an exception on corruption
     utils.download_opening_book(
@@ -1507,6 +1537,8 @@ def reload_local_imports():
 
     import bench
     import genfens
+    import gpu_bench
+    import gpu_detector
     import isa_detector
     import pgn_util
     import uarch_detector
@@ -1514,6 +1546,8 @@ def reload_local_imports():
 
     importlib.reload(bench)
     importlib.reload(genfens)
+    importlib.reload(gpu_bench)
+    importlib.reload(gpu_detector)
     importlib.reload(isa_detector)
     importlib.reload(pgn_util)
     importlib.reload(uarch_detector)
@@ -1537,6 +1571,7 @@ def parse_arguments(client_args):
     p.add_argument(      '--noisy'   , help='Reject time-based workloads' , action='store_true')
     p.add_argument(      '--focus'   , help='Prefer certain engine(s)'    , nargs='+'          )
     p.add_argument(      '--only'    , help='Only help certain engine(s)' , nargs='+'          )
+    p.add_argument(      '--gpu'     , help='Override detected GPU name'  , required=False     )
 
     # Ignore unknown arguments ( from client )
     worker_args, unknown    = p.parse_known_args()

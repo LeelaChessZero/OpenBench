@@ -3,6 +3,7 @@ from django.utils import timezone
 
 import Client.isa_detector
 import Client.uarch_detector
+import OpenBench.gpu.scaling
 import OpenBench.utils
 from OpenBench.models import (
     BayesEvaluation,
@@ -56,8 +57,8 @@ def verify_bayes_tune(request):
 
         # Scaling
         (vw.verify_scale_method, 'scale_method'),
-        (vw.verify_integer, 'scale_nps', 'Scale NPS'),
-        (vw.verify_greater_than, 'scale_nps', 'Scale NPS', -1),
+        (vw.verify_scale_nps, 'scale_nps', 'Scale NPS'),
+        (OpenBench.gpu.scaling.verify_gpu_scale_fields,),
 
         # Machine regexes
         (vw.verify_machine_regex, 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
@@ -158,7 +159,7 @@ def create_bayes_tune(request):
     test.draw_adj = request.POST['draw_adj']
 
     test.scale_method = request.POST['scale_method']
-    test.scale_nps = int(request.POST['scale_nps'])
+    test.scale_nps = int(request.POST.get('scale_nps') or 0) if test.scale_method == 'GPU' else int(request.POST['scale_nps'])
 
     test.isa_regex = request.POST['isa_regex']
     test.uarch_regex = request.POST['uarch_regex']
@@ -183,6 +184,7 @@ def create_bayes_tune(request):
 
     with transaction.atomic():
         test.save()
+        OpenBench.gpu.scaling.save_test_gpu_scale(test, request)
         bayes_run = BayesRun.objects.create(
             tune=test,
             iterations=iterations,

@@ -58,6 +58,8 @@ COMMON_PRESET_KEYS = [
 
     'isa_regex',
     'uarch_regex',
+    'gpu_regex',
+    'gpu_scales',
     'scale_method',
 ]
 
