@@ -1020,6 +1020,48 @@ def find_pgn_error(reason, command):
     return data[ii] + pgn
 
 
+def compute_scale_factors(workload, dev_nps, base_nps):
+
+    # Per-engine scale_nps: 0 means unscaled (e.g. GPU engines); >0 scales by bench NPS.
+    # When both sides have scale_nps > 0, keep a single shared factor via scale_method
+    # so same-engine speed optimizations are not penalized.
+    dev_ref  = workload['test']['dev'].get('scale_nps')
+    base_ref = workload['test']['base'].get('scale_nps')
+
+    if dev_ref == 0 or base_ref == 0:
+        dev_factor  = 1.0 if dev_ref  == 0 else (dev_ref  / dev_nps)
+        base_factor = 1.0 if base_ref == 0 else (base_ref / base_nps)
+        print ('\nScale Factor (Dev ): %.4f' % (dev_factor))
+        print ('Scale Factor (Base): %.4f' % (base_factor))
+        return dev_factor, base_factor
+
+    scale_nps = workload['test']['scale_nps']
+    if scale_nps <= 0:
+        print ('\nScale Factor (Unscaled): 1.0000')
+        return 1.0, 1.0
+
+    # Scaling is only done relative to the Dev Engine
+    if workload['test']['scale_method'] == 'DEV':
+        factor = scale_nps / dev_nps
+        print ('\nScale Factor (Using Dev): %.4f' % (factor))
+
+    # Scaling is only done relative to the Base Engine
+    elif workload['test']['scale_method'] == 'BASE':
+        factor = scale_nps / base_nps
+        print ('\nScale Factor (Using Base): %.4f' % (factor))
+
+    # Scaling is done using an average of both Engines
+    else:
+        dev_factor  = scale_nps / dev_nps
+        base_factor = scale_nps / base_nps
+        factor      = (dev_factor + base_factor) / 2
+        print ('\nScale Factor (Using Dev ): %.4f' % (dev_factor))
+        print ('Scale Factor (Using Base): %.4f' % (base_factor))
+        print ('Scale Factor (Using Both): %.4f' % (factor))
+
+    return factor, factor
+
+
 def determine_scale_factor(config, dev_name, base_name):
 
     # Run the benchmarks and compute the scaling NPS value
@@ -1027,28 +1069,7 @@ def determine_scale_factor(config, dev_name, base_name):
     base_nps = safe_run_benchmarks(config, 'base', base_name)
     ServerReporter.report_nps(config, dev_nps, base_nps)
 
-    dev_factor = base_factor = None
-
-    # Scaling is only done relative to the Dev Engine
-    if config.workload['test']['scale_method'] == 'DEV':
-        factor = config.workload['test']['scale_nps'] / dev_nps
-        print ('\nScale Factor (Using Dev): %.4f' % (factor))
-
-    # Scaling is only done relative to the Base Engine
-    elif config.workload['test']['scale_method'] == 'BASE':
-        factor = config.workload['test']['scale_nps'] / base_nps
-        print ('\nScale Factor (Using Base): %.4f' % (factor))
-
-    # Scaling is done using an average of both Engines
-    else:
-        dev_factor  = config.workload['test']['scale_nps'] / dev_nps
-        base_factor = config.workload['test']['scale_nps'] / base_nps
-        factor      = (dev_factor + base_factor) / 2
-        print ('\nScale Factor (Using Dev ): %.4f' % (dev_factor))
-        print ('Scale Factor (Using Base): %.4f' % (base_factor))
-        print ('Scale Factor (Using Both): %.4f' % (factor))
-
-    return factor
+    return compute_scale_factors(config.workload, dev_nps, base_nps)
 
 ## Functions interacting with the OpenBench server that establish the initial
 ## connection and then make simple requests to retrieve Workloads as json objects
@@ -1246,8 +1267,8 @@ def complete_workload(config):
     if config.workload['test']['type'] == 'DATAGEN':
         safe_create_genfens_opening_book(config, dev_name)
 
-    # Scale time control based on the Engine's local NPS
-    scale_factor = determine_scale_factor(config, dev_name, base_name)
+    # Scale time control based on each Engine's local NPS (or 1.0 if unscaled)
+    dev_scale_factor, base_scale_factor = determine_scale_factor(config, dev_name, base_name)
 
     # Server knows how many copies of the match runner we should run
     runner_cnt      = config.workload['distribution']['runner-count']
@@ -1268,7 +1289,7 @@ def complete_workload(config):
 
         tasks = [] # Create each of the match runner workers
         for x in range(runner_cnt):
-            cmd = build_runner_command(config, dev_name, base_name, scale_factor, timestamp, x)
+            cmd = build_runner_command(config, dev_name, base_name, (dev_scale_factor, base_scale_factor), timestamp, x)
             tasks.append(executor.submit(run_and_parse_runner, config, cmd, x, results, abort_flag, base_name))
 
         # Process the Queue until we exit, finish, or are told to stop by the server
@@ -1288,12 +1309,12 @@ def complete_workload(config):
 
         # Submit NPS stats
         if config.workload['test']['type'] in ('SPRT', 'GAMES'):
-            ServerReporter.report_nps_stats(config, pgn_util.collect_nps_stats(pgn_files, scale_factor))
+            ServerReporter.report_nps_stats(config, pgn_util.collect_nps_stats(pgn_files, dev_scale_factor))
 
         # Upload the PGN if requested
         if config.workload['test']['upload_pgns'] != 'FALSE':
             compact = config.workload['test']['upload_pgns'] == 'COMPACT'
-            ServerReporter.report_pgn(config, pgn_util.compress_pgn_files(pgn_files, scale_factor, compact))
+            ServerReporter.report_pgn(config, pgn_util.compress_pgn_files(pgn_files, dev_scale_factor, compact))
 
 def safe_download_network_weights(config, branch):
 
@@ -1384,14 +1405,16 @@ def safe_run_benchmarks(config, branch, engine):
     return speed
 
 
-def build_runner_command(config, dev_cmd, base_cmd, scale_factor, timestamp, runner_idx):
+def build_runner_command(config, dev_cmd, base_cmd, scale_factors, timestamp, runner_idx):
+
+    dev_scale_factor, base_scale_factor = scale_factors if isinstance(scale_factors, tuple) else (scale_factors, scale_factors)
 
     flags  = ' ' + MatchRunner.basic_settings(config)
     flags += ' ' + MatchRunner.concurrency_settings(config)
     flags += ' ' + MatchRunner.adjudication_settings(config)
-    flags += ' ' + MatchRunner.engine_settings(config, dev_cmd, 'dev', scale_factor, runner_idx)
+    flags += ' ' + MatchRunner.engine_settings(config, dev_cmd, 'dev', dev_scale_factor, runner_idx)
     flags += ' ' + MatchRunner.enginelog_settings(config, 'dev', timestamp, runner_idx)
-    flags += ' ' + MatchRunner.engine_settings(config, base_cmd, 'base', scale_factor, runner_idx)
+    flags += ' ' + MatchRunner.engine_settings(config, base_cmd, 'base', base_scale_factor, runner_idx)
     flags += ' ' + MatchRunner.enginelog_settings(config, 'base', timestamp, runner_idx)
     flags += ' ' + MatchRunner.book_settings(config, runner_idx)
     flags += ' ' + MatchRunner.pgnout_settings(config, timestamp, runner_idx)

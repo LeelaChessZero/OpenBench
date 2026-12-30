@@ -57,7 +57,7 @@ def verify_bayes_tune(request):
         # Scaling
         (vw.verify_scale_method, 'scale_method'),
         (vw.verify_integer, 'scale_nps', 'Scale NPS'),
-        (vw.verify_greater_than, 'scale_nps', 'Scale NPS', 0),
+        (vw.verify_greater_than, 'scale_nps', 'Scale NPS', -1),
 
         # Machine regexes
         (vw.verify_machine_regex, 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
