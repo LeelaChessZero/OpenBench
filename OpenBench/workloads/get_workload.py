@@ -269,6 +269,7 @@ def workload_to_dictionary(test, result, machine):
         'time_control' : test.dev_time_control,
         'build'        : dev_config.build(),
         'private'      : dev_config.private,
+        'scale_nps'    : dev_config.nps,
     }
 
     workload['test']['base'] = {
@@ -284,6 +285,7 @@ def workload_to_dictionary(test, result, machine):
         'time_control' : test.base_time_control,
         'build'        : base_config.build(),
         'private'      : base_config.private,
+        'scale_nps'    : base_config.nps,
     }
 
     workload['distribution']   = game_distribution(test, machine)
