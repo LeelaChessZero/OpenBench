@@ -23,6 +23,7 @@ from django.urls import path, re_path
 from OpenBench import views
 from OpenBench.bayes import views as bayes_views
 from OpenBench.gpu import views as gpu_views
+from OpenBench.workloads import create_workload as create_workload_views
 
 urlpatterns = [
 
@@ -49,6 +50,7 @@ urlpatterns = [
     path(r'gpu/benchmarks/', gpu_views.gpu_benchmarks),
 
     # Links to create, view or manage Workloads (Tests, Tunes, Datagen)
+    re_path(r'^bayes/new/$', create_workload_views.new_bayes_workload),
     re_path(r'^(?P<workload_type>tune|test|datagen)/new/$', views.new_workload),
     re_path(r'^(?P<workload_type>tune|test|datagen)/(?P<pk>\d+)(?:/(?P<action>\w+))?/$', views.workload),
 

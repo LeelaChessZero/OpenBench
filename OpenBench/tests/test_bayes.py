@@ -22,6 +22,7 @@ from OpenBench.models import (
     BayesParameter,
     BayesRun,
     Engine,
+    EngineConfig,
     Machine,
     Profile,
     Test,
@@ -352,3 +353,87 @@ class BayesEndToEndWorkflowTests(TestCase):
         for q in queued:
             self.assertTrue(1.0 <= q.params['CPuct'] <= 3.0)
             self.assertTrue(0.0 <= q.params['FpuValue'] <= 2.0)
+
+
+class BayesMenuSplitTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='tester', password='secret')
+        self.profile = Profile.objects.create(user=self.user, approver=True, enabled=True, engine='Lc0')
+        self.engine_cfg = EngineConfig.objects.create(
+            name='Lc0', nps=100000, source='https://github.com/LeelaChessZero/lc0', enabled=True,
+        )
+        self.dev_eng = Engine.objects.create(
+            name='dev-bayes', source='https://api.github.com/repos/u/r/commits/aaa', sha='a' * 40, bench=1,
+        )
+        self.base_eng = Engine.objects.create(
+            name='base-bayes', source='https://api.github.com/repos/u/r/commits/bbb', sha='b' * 40, bench=1,
+        )
+        self.bayes_test = Test.objects.create(
+            author='tester',
+            dev=self.dev_eng,
+            base=self.base_eng,
+            dev_engine='Lc0',
+            base_engine='Lc0',
+            dev_options='Threads=1 Hash=16 CPuct=1.0',
+            base_options='Threads=1 Hash=16 CPuct=1.745',
+            dev_time_control='10.0+0.1',
+            base_time_control='10.0+0.1',
+            workload_size=20,
+            test_mode='BAYES',
+            approved=True,
+        )
+        self.bayes_run = BayesRun.objects.create(
+            tune=self.bayes_test,
+            iterations=6,
+            n_initial_points=4,
+            acq_function='PVRS',
+            outcome_model='HEXANOMIAL',
+            random_seed=99,
+        )
+
+    def test_menu_split_routes_and_search_filter(self):
+        client = DjangoClient()
+        client.force_login(self.user)
+
+        # Sidebar has split SPSA and Bayesian links
+        idx_resp = client.get('/index/')
+        self.assertEqual(idx_resp.status_code, 200)
+        self.assertContains(idx_resp, 'href="/tune/new/"')
+        self.assertContains(idx_resp, 'Create SPSA Tune')
+        self.assertContains(idx_resp, 'href="/bayes/new/"')
+        self.assertContains(idx_resp, 'Create Bayesian Tune')
+
+        # /bayes/new/ renders Bayesian form directly with scale_method choices and no tune_mode dropdown
+        bayes_resp = client.get('/bayes/new/')
+        self.assertEqual(bayes_resp.status_code, 200)
+        self.assertContains(bayes_resp, 'action="/bayes/new/"')
+        self.assertContains(bayes_resp, 'name="bayes_inputs"')
+        self.assertContains(bayes_resp, 'value="BOTH"')
+        self.assertNotContains(bayes_resp, 'name="spsa_inputs"')
+        self.assertNotContains(bayes_resp, 'name="tune_mode"')
+
+        # /tune/new/ renders SPSA form directly without Bayesian inputs
+        tune_resp = client.get('/tune/new/')
+        self.assertEqual(tune_resp.status_code, 200)
+        self.assertContains(tune_resp, 'action="/tune/new/"')
+        self.assertContains(tune_resp, 'name="spsa_inputs"')
+        self.assertContains(tune_resp, 'Create SPSA Tune')
+        self.assertNotContains(tune_resp, 'name="bayes_inputs"')
+
+        # /search/ has BAYES option and filters by BAYES
+        search_resp = client.get('/search/')
+        self.assertEqual(search_resp.status_code, 200)
+        self.assertContains(search_resp, 'value="BAYES"')
+
+        spsa_test = Test.objects.create(
+            author='tester', dev=self.dev_eng, base=self.base_eng,
+            dev_engine='Lc0', base_engine='Lc0',
+            dev_options='Threads=1', base_options='Threads=1',
+            dev_time_control='10.0+0.1', base_time_control='10.0+0.1',
+            test_mode='SPSA', approved=True,
+        )
+        filtered_resp = client.get('/search/?go=1&workload-type=BAYES')
+        self.assertEqual(filtered_resp.status_code, 200)
+        self.assertContains(filtered_resp, f'/tune/{self.bayes_test.id}/')
+        self.assertNotContains(filtered_resp, f'/tune/{spsa_test.id}/')

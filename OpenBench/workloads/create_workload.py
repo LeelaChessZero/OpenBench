@@ -49,9 +49,12 @@ from OpenBench.config import OPENBENCH_CONFIG
 from OpenBench.models import *
 from OpenBench.workloads.verify_workload import verify_workload, determine_info
 
+def new_bayes_workload(request):
+    return create_workload(request, 'BAYES')
+
 def create_workload(request, workload_type):
 
-    assert workload_type in [ 'TEST', 'TUNE', 'DATAGEN' ]
+    assert workload_type in [ 'TEST', 'TUNE', 'BAYES', 'DATAGEN' ]
 
     if not request.user.is_authenticated:
         return OpenBench.views.redirect(request, '/login/', error='Only enabled users can create tests')
@@ -97,6 +100,13 @@ def create_workload(request, workload_type):
             data['submit_text']     = 'Create SPSA Tune'
             data['submit_endpoint'] = '/tune/new/'
 
+        if workload_type == 'BAYES':
+            data['workload']        = workload_type
+            data['dev_text']        = 'Dev'
+            data['dev_title_text']  = 'Dev'
+            data['submit_text']     = 'Create Bayesian Tune'
+            data['submit_endpoint'] = '/bayes/new/'
+
         if workload_type == 'DATAGEN':
             data['workload']        = workload_type
             data['dev_text']        = 'Dev'
@@ -112,11 +122,15 @@ def create_workload(request, workload_type):
     elif workload_type == 'TUNE':
         workload, errors = create_new_tune(request)
 
+    elif workload_type == 'BAYES':
+        from OpenBench.bayes.workloads import create_bayes_tune
+        workload, errors = create_bayes_tune(request)
+
     elif workload_type == 'DATAGEN':
         workload, errors = create_new_datagen(request)
 
     if errors != [] and errors != None:
-        paths = { 'TEST' : '/test/new/', 'TUNE' : '/tune/new/', 'DATAGEN' : '/datagen/new/' }
+        paths = { 'TEST' : '/test/new/', 'TUNE' : '/tune/new/', 'BAYES' : '/bayes/new/', 'DATAGEN' : '/datagen/new/' }
         return OpenBench.views.redirect(request, paths[workload_type], error='\n'.join(errors))
 
     if warning := branch_is_out_of_date(workload):
