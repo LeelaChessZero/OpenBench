@@ -141,6 +141,21 @@
         font-size: 12px !important;
         margin: 2px;
     }
+    .bench-set-nps-btn {
+        background: transparent;
+        color: var(--color-font2);
+        border: 1px solid var(--color3);
+        border-radius: 3px;
+        padding: 1px 5px;
+        font-family: "Courier Prime", serif;
+        font-size: 0.7em;
+        cursor: pointer;
+    }
+    .bench-set-nps-btn:hover {
+        color: var(--color-font1);
+        border-color: #8BBAD6;
+        background-color: #1C2D40;
+    }
 </style>
 
 <!-- 1. Benchmark Matrix Section -->
@@ -196,6 +211,11 @@
                             <div style="font-size: 0.75em; color: var(--color-font2);">
                                 {{ jrow.job.engine }}{% if jrow.job.netname %} / {{ jrow.job.netname|truncatechars:24 }}{% endif %}
                             </div>
+                            {% if jrow.network_scale_nps != None %}
+                                <div style="font-size: 0.72em; color: var(--color-font2);">
+                                    {% if jrow.network_scale_nps == 0 %}target: 0 (unscaled){% else %}target: {{ jrow.network_scale_nps }} nps{% endif %}
+                                </div>
+                            {% endif %}
                         </td>
                         {% for cell in jrow.cells %}
                             <td class="numeric{% if cell.is_ref %} bench-ref-col{% endif %}" style="text-align: center;">
@@ -205,6 +225,17 @@
                                         <div class="bench-cell-rel">{{ cell.rel_speed|floatformat:2 }}&times;</div>
                                     {% endif %}
                                     <div class="bench-cell-meta">n={{ cell.count }}</div>
+                                    {% if can_manage and jrow.job.network %}
+                                        <form method="POST" action="/gpu/benchmarks/" style="margin-top: 3px;">
+                                            {% csrf_token %}
+                                            <input type="hidden" name="action" value="set_network_nps">
+                                            <input type="hidden" name="job_id" value="{{ jrow.job.id }}">
+                                            <input type="hidden" name="nps" value="{{ cell.nps }}">
+                                            {% if split_by_cpu %}<input type="hidden" name="split_by_cpu" value="1">{% endif %}
+                                            {% if matrix.ref_gpu %}<input type="hidden" name="ref_gpu" value="{{ matrix.ref_gpu }}">{% endif %}
+                                            <button type="submit" class="bench-set-nps-btn" title="Set {{ jrow.job.engine }} network target NPS to {{ cell.nps }}">set nps</button>
+                                        </form>
+                                    {% endif %}
                                 {% elif not cell.errors %}
                                     <span style="color: var(--color-font2);">&mdash;</span>
                                 {% endif %}

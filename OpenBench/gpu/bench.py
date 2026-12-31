@@ -3,7 +3,7 @@ import statistics
 from collections import defaultdict
 
 import OpenBench.utils
-from OpenBench.models import BenchJob, BenchResult, EngineConfig
+from OpenBench.models import BenchJob, BenchResult, EngineConfig, Network
 
 
 def _regex_matches(pattern, value):
@@ -155,6 +155,15 @@ def build_bench_matrix(jobs, split_by_cpu=False, ref_gpu=None):
             ref_val = max(col_vals) if col_vals else None
         col_ref_nps[job.id] = ref_val
 
+    # Lookup current Network.scale_nps for jobs that specify a network
+    net_shas = {j.network for j in job_list if j.network}
+    net_scale_map = {}
+    if net_shas:
+        for eng, sha, snps in Network.objects.filter(sha256__in=net_shas).values_list(
+            'engine', 'sha256', 'scale_nps'
+        ):
+            net_scale_map[(eng, sha)] = snps
+
     # Build columns (one per BenchJob) with per-GPU cells
     columns = []
     for job in job_list:
@@ -182,6 +191,7 @@ def build_bench_matrix(jobs, split_by_cpu=False, ref_gpu=None):
         columns.append({
             'job': job,
             'ref_nps': float(ref_val) if ref_val is not None else None,
+            'network_scale_nps': net_scale_map.get((job.engine, job.network)) if job.network else None,
             'cells': job_cells,
         })
 

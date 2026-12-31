@@ -347,8 +347,12 @@ class GPUBenchmarkTests(TestCase):
             repo='https://github.com/LeelaChessZero/lc0',
             branch='master',
             sha='b' * 40,
+            network='deadbeef',
+            netname='BT4-1024',
             active=True,
         )
+        self.network.scale_nps = 35000
+        self.network.save(update_fields=['scale_nps'])
         BenchResult.objects.create(job=job, gpu_name='RTX 4090', cpu_name='CPU-A', nps=38000, nodes=380000, time_ms=10000)
         BenchResult.objects.create(job=job, gpu_name='RTX 4090', cpu_name='CPU-B', nps=42000, nodes=420000, time_ms=10000)
         BenchResult.objects.create(job=job, gpu_name='RTX 3090', cpu_name='CPU-A', nps=20000, nodes=200000, time_ms=10000)
@@ -358,6 +362,7 @@ class GPUBenchmarkTests(TestCase):
         self.assertEqual(matrix['ref_gpu'], 'RTX 4090')
         self.assertEqual(len(matrix['rows']), 2)
         self.assertEqual(len(matrix['job_rows']), 1)
+        self.assertEqual(matrix['job_rows'][0]['network_scale_nps'], 35000)
         self.assertEqual(len(matrix['gpu_columns']), 2)
 
         jr_cells = {c['gpu_name']: c for c in matrix['job_rows'][0]['cells']}
@@ -394,6 +399,16 @@ class GPUViewsTests(TestCase):
         self.client.login(username='approver', password='pass123')
 
     def test_gpu_benchmarks_views(self):
+        net = Network.objects.create(
+            name='T80-net',
+            sha256='feedface',
+            engine='lc0',
+            author='approver',
+            scale_nps=0,
+        )
+        regular = User.objects.create_user('regular', 'r@example.com', 'pass123')
+        Profile.objects.create(user=regular, enabled=True, approver=False)
+
         resp = self.client.post('/gpu/benchmarks/', {
             'action': 'create',
             'label': 'T80 Bench',
@@ -401,7 +416,7 @@ class GPUViewsTests(TestCase):
             'repo': 'https://github.com/LeelaChessZero/lc0',
             'branch': 'master',
             'sha': 'c' * 40,
-            'network': '',
+            'network': 'feedface',
             'options': 'Backend=cuda-fp16',
             'fen': '',
             'moves': 'e2e4',
@@ -422,6 +437,32 @@ class GPUViewsTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertContains(resp, 'T80 Bench')
         self.assertContains(resp, 'RTX 4090')
+
+        # Non-manager cannot set network target NPS
+        reg_client = DjangoClient()
+        reg_client.login(username='regular', password='pass123')
+        reg_resp = reg_client.post('/gpu/benchmarks/', {
+            'action': 'set_network_nps',
+            'job_id': job.id,
+            'nps': '50000',
+        })
+        self.assertEqual(reg_resp.status_code, 302)
+        net.refresh_from_db()
+        self.assertEqual(net.scale_nps, 0)
+
+        # Approver sets network target NPS and preserves query params on redirect
+        mgr_resp = self.client.post('/gpu/benchmarks/', {
+            'action': 'set_network_nps',
+            'job_id': job.id,
+            'nps': '50000',
+            'split_by_cpu': '1',
+            'ref_gpu': 'RTX 4090',
+        })
+        self.assertEqual(mgr_resp.status_code, 302)
+        self.assertIn('split_by_cpu=1', mgr_resp['Location'])
+        self.assertIn('ref_gpu=RTX+4090', mgr_resp['Location'])
+        net.refresh_from_db()
+        self.assertEqual(net.scale_nps, 50000)
 
         self.client.post('/gpu/benchmarks/', {'action': 'toggle', 'job_id': job.id})
         job.refresh_from_db()
