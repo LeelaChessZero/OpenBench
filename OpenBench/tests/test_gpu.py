@@ -551,3 +551,64 @@ class GPUViewsTests(TestCase):
         resp_w = self.client.get('/test/%d/' % test.id)
         self.assertEqual(resp_w.status_code, 200)
         self.assertContains(resp_w, 'RTX 40.*')
+        self.assertContains(resp_w, 'Dev Engine')
+        self.assertContains(resp_w, 'Base Engine')
+        self.assertContains(resp_w, 'Unscaled (0 NPS)')
+
+        # Same-engine scaled test
+        test.scale_nps = 23000
+        test.save(update_fields=['scale_nps'])
+        resp_same_scaled = self.client.get('/test/%d/' % test.id)
+        self.assertEqual(resp_same_scaled.status_code, 200)
+        self.assertContains(resp_same_scaled, 'BASE 23000 NPS')
+
+        # Mixed-engine test (Leela-dag-preview vs Stockfish): unscaled dev & scaled dev
+        EngineConfig.objects.create(
+            name='Leela-dag-preview',
+            source='https://github.com/LeelaChessZero/lc0',
+            nps=0,
+            build_path='src',
+            build_compilers='g++',
+            build_cpuflags='POPCNT',
+            build_systems='Linux',
+        )
+        EngineConfig.objects.create(
+            name='Stockfish',
+            source='https://github.com/AndyGrant/Stockfish',
+            nps=793267,
+            build_path='src',
+            build_compilers='g++',
+            build_cpuflags='POPCNT',
+            build_systems='Linux',
+        )
+        mixed_test = Test.objects.create(
+            author='approver',
+            book_name='UHO.epd',
+            dev=dev,
+            dev_repo='https://github.com/LeelaChessZero/lc0',
+            dev_engine='Leela-dag-preview',
+            dev_options='Threads=1 Hash=64',
+            dev_time_control='10.0+0.10',
+            base=base,
+            base_repo='https://github.com/AndyGrant/Stockfish',
+            base_engine='Stockfish',
+            base_options='Threads=1 Hash=64',
+            base_time_control='10.0+0.10',
+            workload_size=8,
+            priority=0,
+            throughput=100,
+            scale_method='BASE',
+            scale_nps=0,
+            approved=True,
+        )
+        resp_mixed_unscaled = self.client.get('/test/%d/' % mixed_test.id)
+        self.assertEqual(resp_mixed_unscaled.status_code, 200)
+        self.assertContains(resp_mixed_unscaled, 'Leela-dag-preview')
+        self.assertContains(resp_mixed_unscaled, 'Stockfish')
+        self.assertContains(resp_mixed_unscaled, 'Dev: Unscaled | Base: 793267 NPS')
+
+        mixed_test.scale_nps = 23000
+        mixed_test.save(update_fields=['scale_nps'])
+        resp_mixed_scaled = self.client.get('/test/%d/' % mixed_test.id)
+        self.assertEqual(resp_mixed_scaled.status_code, 200)
+        self.assertContains(resp_mixed_scaled, 'Dev: 23000 NPS | Base: 793267 NPS')

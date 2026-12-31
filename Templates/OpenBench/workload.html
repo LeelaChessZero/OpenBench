@@ -43,6 +43,7 @@
             <tr><td class="td-label">Creation</td><td class="timestamp">{{workload.creation|date:'U'}}</td></tr>
 
             <!-- All of the Dev Engine ( or Sole Engine ) information -->
+            <tr><td class="td-label">{{dev_text}} Engine</td><td>{{workload.dev_engine}}</td></tr>
             <tr><td class="td-label">{{dev_text}} Source</td><td><a href="{{workload.dev_repo}}">{{workload.dev_repo}}</a></td></tr>
             <tr><td class="td-label">{{dev_text}} Sha</td><td>{{workload.dev.sha}}</td></tr>
             <tr><td class="td-label">{{dev_text}} Branch</td><td class="branch_name">{{workload.dev.name|prettyName}}</td></tr>
@@ -53,6 +54,7 @@
 
             <!-- All of the Base Engine information, which exists for TESTs, DATAGEN, or custom-Base BAYES -->
             {% if type == "TEST" or type == "DATAGEN" or is_bayes and workload.dev_id != workload.base_id %}
+                <tr><td class="td-label">Base Engine</td><td>{{workload.base_engine}}</td></tr>
                 <tr><td class="td-label">Base Source</td><td><a href="{{workload.base_repo}}">{{workload.base_repo}}</a></td></tr>
                 <tr><td class="td-label">Base Sha</td><td>{{workload.base.sha}}</td></tr>
                 <tr><td class="td-label">Base Branch</td><td class="branch_name">{{workload.base.name|prettyName}}</td></tr>
@@ -73,12 +75,10 @@
             <tr><td class="td-label">Syzygy ADJ.</td><td>{{workload.syzygy_adj}}</td></tr>
             <tr><td class="td-label">Win ADJ.</td><td>{{workload.win_adj}}</td></tr>
             <tr><td class="td-label">Draw ADJ.</td><td>{{workload.draw_adj}}</td></tr>
-            <tr><td class="td-label">Scaling</td><td>{{workload.scale_method}} {{workload.scale_nps}} NPS</td></tr>
+            <tr><td class="td-label">Scaling</td><td>{% if scaling_display %}{{scaling_display}}{% else %}{{workload.scale_method}} {{workload.scale_nps}} NPS{% endif %}</td></tr>
             <tr><td class="td-label">ISA Regex</td><td>{{workload.isa_regex}}</td></tr>
             <tr><td class="td-label">μ-arch Regex</td><td>{{workload.uarch_regex}}</td></tr>
-            {% if gpu_regex and gpu_regex != "." %}
-                <tr><td class="td-label">GPU Regex</td><td>{{gpu_regex}}</td></tr>
-            {% endif %}
+            <tr><td class="td-label">GPU Regex</td><td>{{gpu_regex|default:"."}}</td></tr>
 
             {% if type == "TUNE" and is_bayes %}
                 <tr><td class="td-label">Tune Method</td><td>Bayesian Optimization ({{workload.bayes_run.acq_function}})</td></tr>
