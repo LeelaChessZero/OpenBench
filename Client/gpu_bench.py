@@ -255,17 +255,24 @@ def complete_bench_job(config, download_net_fn, download_engine_fn, reporter_cls
         net_path = download_net_fn(config, 'dev')
         engine_name = download_engine_fn(config, 'dev', net_path)
         binary = os.path.join('Engines', engine_name)
-        abs_net = os.path.abspath(net_path) if net_path else None
+        go_args = (bj.get('go_args') or 'movetime 10000').strip()
 
-        result = run_uci_bench(
-            binary,
-            abs_net,
-            bj.get('options', ''),
-            bj.get('fen', ''),
-            bj.get('moves', ''),
-            bj.get('go_args', 'movetime 10000'),
-            bj.get('warmup_go_args', ''),
-        )
+        if go_args.lower() == 'bench':
+            import bench
+            speed, nodes = bench.run_benchmark(binary, 1, 1)
+            time_ms = int(round(nodes * 1000 / speed)) if speed and speed > 0 else 0
+            result = {'nps': int(speed), 'nodes': int(nodes), 'time_ms': time_ms}
+        else:
+            abs_net = os.path.abspath(net_path) if net_path else None
+            result = run_uci_bench(
+                binary,
+                abs_net,
+                bj.get('options', ''),
+                bj.get('fen', ''),
+                bj.get('moves', ''),
+                go_args,
+                bj.get('warmup_go_args', ''),
+            )
 
         payload['nps'] = result['nps']
         payload['nodes'] = result['nodes']

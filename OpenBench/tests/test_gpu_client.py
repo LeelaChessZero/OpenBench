@@ -336,12 +336,53 @@ class GPUBenchTests(unittest.TestCase):
         self.assertEqual(payload['nps'], 0)
         self.assertIn('CUDA OOM', payload['error'])
 
+    def test_complete_bench_job_native_bench_mode(self):
+        config = SimpleNamespace(
+            gpu_name='NVIDIA GeForce RTX 4090',
+            cpu_name='AMD Ryzen 9 7950X',
+            workload={
+                'test': {'type': 'GPU_BENCH'},
+                'bench_job': {
+                    'id': 99,
+                    'label': 'T80-native-bench',
+                    'options': '',
+                    'fen': '',
+                    'moves': '',
+                    'go_args': 'bench',
+                    'warmup_go_args': '',
+                },
+            },
+        )
+        reporter = mock.MagicMock()
+        fake_bench = SimpleNamespace(run_benchmark=mock.MagicMock(return_value=(40000, 120000)))
+
+        with mock.patch.dict(sys.modules, {'bench': fake_bench}), \
+             mock.patch('gpu_bench.run_uci_bench') as uci_mock:
+            gpu_bench.complete_bench_job(
+                config,
+                lambda cfg, br: 'Networks/abc123',
+                lambda cfg, br, net: 'lc0-dev',
+                reporter,
+            )
+
+        uci_mock.assert_not_called()
+        fake_bench.run_benchmark.assert_called_once_with(os.path.join('Engines', 'lc0-dev'), 1, 1)
+        reporter.report.assert_called_once_with(config, 'clientSubmitGPUBench', {
+            'job_id': 99,
+            'nps': 40000,
+            'nodes': 120000,
+            'time_ms': 3000,
+            'gpu_name': 'NVIDIA GeForce RTX 4090',
+            'cpu_name': 'AMD Ryzen 9 7950X',
+            'error': '',
+        })
+
 
 @unittest.skipIf(worker is None, 'Client worker dependencies not installed')
 class WorkerGPUScalingTests(unittest.TestCase):
 
     def test_client_version_bumped(self):
-        self.assertEqual(worker.CLIENT_VERSION, 61)
+        self.assertEqual(worker.CLIENT_VERSION, 62)
 
     def test_complete_workload_dispatches_gpu_bench(self):
         config = SimpleNamespace(
