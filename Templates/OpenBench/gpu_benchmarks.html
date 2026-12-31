@@ -17,31 +17,6 @@
             return val || {};
         }
 
-        function copy_bench_snippet(btn) {
-            const text = btn.dataset.snippet || '';
-            if (!text) return;
-            const done = () => {
-                const orig = btn.textContent;
-                btn.textContent = 'Copied!';
-                setTimeout(() => { btn.textContent = orig; }, 1200);
-            };
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                navigator.clipboard.writeText(text).then(done).catch(() => fallback_copy(text, done));
-            } else {
-                fallback_copy(text, done);
-            }
-        }
-
-        function fallback_copy(text, cb) {
-            const area = document.createElement('textarea');
-            area.value = text;
-            document.body.appendChild(area);
-            area.select();
-            try { document.execCommand('copy'); } catch (e) {}
-            document.body.removeChild(area);
-            if (cb) cb();
-        }
-
         function update_bench_engine_fields() {
             const engineEl = document.getElementById('bench_engine');
             const repoEl = document.getElementById('bench_repo');
@@ -190,7 +165,6 @@
         {% endif %}
 
         <button type="submit" class="anchorbutton btn-blue bench-btn-sm">Update</button>
-        <a href="/gpu/scales/" class="anchorbutton btn-preset bench-btn-sm" style="margin-left: auto;">Manage GPU Scales</a>
     </form>
 
     {% if matrix.job_rows and matrix.gpu_columns %}
@@ -212,7 +186,6 @@
                             {% endif %}
                         </th>
                     {% endfor %}
-                    <th style="text-align: center;">Actions</th>
                 </tr>
             </thead>
             <tbody>
@@ -244,23 +217,6 @@
                                 {% endif %}
                             </td>
                         {% endfor %}
-                        <td style="text-align: center; white-space: nowrap;">
-                            {% if jrow.snippet %}
-                                <button type="button" class="anchorbutton btn-blue bench-btn-sm"
-                                    data-snippet="{{ jrow.snippet }}"
-                                    onclick="copy_bench_snippet(this);">Copy Overrides</button>
-                            {% endif %}
-                            {% if can_manage %}
-                                <form method="POST" action="/gpu/benchmarks/" style="display: inline;"
-                                    onsubmit="return confirm('Sync GPUScale table from {{ jrow.job.label|escapejs }} using {{ matrix.ref_gpu|escapejs }} as 1.0x reference?');">
-                                    {% csrf_token %}
-                                    <input type="hidden" name="action" value="sync_scales">
-                                    <input type="hidden" name="job_id" value="{{ jrow.job.id }}">
-                                    <input type="hidden" name="ref_gpu" value="{{ matrix.ref_gpu }}">
-                                    <button type="submit" class="anchorbutton btn-preset bench-btn-sm">Sync to GPUScale</button>
-                                </form>
-                            {% endif %}
-                        </td>
                     </tr>
                 {% endfor %}
             </tbody>

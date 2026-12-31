@@ -155,13 +155,11 @@ def build_bench_matrix(jobs, split_by_cpu=False, ref_gpu=None):
             ref_val = max(col_vals) if col_vals else None
         col_ref_nps[job.id] = ref_val
 
-    # Build columns (one per BenchJob) with override snippets and per-GPU cells
+    # Build columns (one per BenchJob) with per-GPU cells
     columns = []
     for job in job_list:
         ref_val = col_ref_nps[job.id]
-        snippet_lines = []
         job_cells = []
-        seen_gpus = set()
         for rk in row_keys:
             gpu_name, cpu_name = row_meta[rk]
             b = buckets.get((rk, job.id))
@@ -181,14 +179,8 @@ def build_bench_matrix(jobs, split_by_cpu=False, ref_gpu=None):
                 'last_error': errors_list[-1] if errors_list else '',
             })
 
-            if ref_val and ref_val > 0 and nps_val is not None and nps_val > 0:
-                if not split_by_cpu or gpu_name not in seen_gpus:
-                    seen_gpus.add(gpu_name)
-                    snippet_lines.append('%s=%.4f' % (gpu_name, nps_val / ref_val))
-
         columns.append({
             'job': job,
-            'snippet': '\n'.join(snippet_lines),
             'ref_nps': float(ref_val) if ref_val is not None else None,
             'cells': job_cells,
         })

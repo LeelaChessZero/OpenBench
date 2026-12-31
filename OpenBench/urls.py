@@ -46,7 +46,6 @@ urlpatterns = [
     re_path(r'^events(?:/(?P<page>\d+))?/$', views.events_actions),
     re_path(r'^errors(?:/(?P<page>\d+))?/$', views.events_errors),
     re_path(r'^machines(?:/(?P<pk>\d+))?/$', views.machines),
-    path(r'gpu/scales/', gpu_views.gpu_scales),
     path(r'gpu/benchmarks/', gpu_views.gpu_benchmarks),
 
     # Links to create, view or manage Workloads (Tests, Tunes, Datagen)
