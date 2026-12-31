@@ -157,6 +157,7 @@ def api_bayes(request, workload_id, query):
             'params': param_specs,
             'summary': bayes_run.model_summary or {},
             'counts': counts,
+            'pairing_mode': bayes_run.pairing_mode,
         })
 
     if query == 'plots':
@@ -175,6 +176,9 @@ def api_bayes(request, workload_id, query):
                     'params': dict(e.params or {}),
                     'elo': e.elo,
                     'elo_var': e.elo_var,
+                    'elo_cov': e.elo_cov,
+                    'pair_group': e.pair_group,
+                    'pair_slot': e.pair_slot,
                     'games': e.games,
                 }
                 for e in bayes_run.evaluations.filter(
@@ -204,7 +208,14 @@ def api_bayes(request, workload_id, query):
                 'hexa': [ev.LL, ev.LD, ev.DD, ev.WL, ev.DW, ev.WW],
                 'elo': round(ev.elo, 2) if ev.elo is not None else None,
                 'ci95': round(1.96 * elo_std, 2) if elo_std is not None else None,
+                'pair_group': ev.pair_group,
+                'pair_slot': ev.pair_slot,
+                'elo_cov': round(ev.elo_cov, 4) if ev.elo_cov is not None else None,
             })
-        return JsonResponse({'params': [p['name'] for p in param_specs], 'evaluations': rows})
+        return JsonResponse({
+            'params': [p['name'] for p in param_specs],
+            'pairing_mode': bayes_run.pairing_mode,
+            'evaluations': rows,
+        })
 
     return JsonResponse({'error': 'Unknown query'}, status=400)

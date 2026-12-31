@@ -555,6 +555,13 @@ def update_test(request, machine):
     raw_spsa_delta = request.POST.get('spsa_delta', '')
     spsa_delta     = json.loads(raw_spsa_delta) if raw_spsa_delta else []
 
+    # Optional 4-game paired Bayesian optimization fields
+    raw_paired_matrix = request.POST.get('paired_matrix', '')
+    paired_matrix     = json.loads(raw_paired_matrix) if raw_paired_matrix else None
+
+    raw_paired_tri    = request.POST.get('paired_trinomial', '')
+    paired_trinomial  = json.loads(raw_paired_tri) if raw_paired_tri else None
+
     with transaction.atomic():
 
         # MASSIVE risk for concurrent access to the Test. select_for_update() will lock the row,
@@ -623,7 +630,10 @@ def update_test(request, machine):
         elif test.test_mode == 'BAYES':
 
             from OpenBench.bayes.workloads import record_bayes_result
-            record_bayes_result(test, machine, losses, draws, wins, LL, LD, DD, DW, WW)
+            record_bayes_result(
+                test, machine, losses, draws, wins, LL, LD, DD, DW, WW,
+                paired_matrix=paired_matrix, paired_trinomial=paired_trinomial,
+            )
 
         elif test.test_mode == 'DATAGEN':
 

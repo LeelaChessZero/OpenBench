@@ -85,3 +85,74 @@ def bayesian_elo_and_variance(counts, model='HEXANOMIAL', prior_strength=1.0):
     # Guard against numerical extremes
     elo_var = min(max(elo_var, 1.0), 400.0 ** 2)
     return float(elo_mean), float(elo_var)
+
+
+def paired_bayesian_elo_and_cov(joint_5x5, prior_strength=1.0):
+    """Compute joint Bayesian posterior mean Elos and 2x2 covariance for a 4-game pair.
+
+    joint_5x5: 5x5 nested list or numpy array of non-negative counts for (p0, p1)
+               where p0, p1 in {0, 1, 2, 3, 4} correspond to pair scores
+               [0.0, 0.25, 0.5, 0.75, 1.0].
+
+    Uses a symmetric 25-cell Dirichlet prior whose marginals match the 1D pentanomial
+    prior [0.15, 0.20, 0.30, 0.20, 0.15] * (prior_strength * 5.0), then applies the
+    exact Dirichlet posterior mean/covariance and 2D delta-method Jacobian to Elo space.
+
+    Returns (elo1, elo2, var1, var2, cov12) as Python floats, with variances clamped
+    to [1.0, 400.0**2] and |cov12| <= 0.99 * sqrt(var1 * var2) for strict PD.
+    """
+    c = np.asarray(joint_5x5, dtype=float)
+    if c.shape != (5, 5):
+        raise ValueError(f'Expected 5x5 joint count matrix, got shape {c.shape}')
+    if np.any(c < 0):
+        raise ValueError('Joint count matrix must have non-negative entries')
+
+    scores = np.array([0.0, 0.25, 0.5, 0.75, 1.0], dtype=float)
+    p_1d = np.array([0.15, 0.20, 0.30, 0.20, 0.15], dtype=float)
+    prior_total = float(prior_strength) * 5.0
+    prior_2d = np.outer(p_1d, p_1d) * prior_total
+
+    alpha = c + prior_2d
+    alpha0 = float(np.sum(alpha))
+    if alpha0 <= 0.0:
+        raise ValueError('Total Dirichlet concentration alpha0 must be positive')
+    p = alpha / alpha0
+
+    s1 = scores[:, None]
+    s2 = scores[None, :]
+    mu_s1 = float(np.sum(p * s1))
+    mu_s2 = float(np.sum(p * s2))
+
+    d1 = s1 - mu_s1
+    d2 = s2 - mu_s2
+    w11 = float(np.sum(p * d1 * d1))
+    w22 = float(np.sum(p * d2 * d2))
+    w12 = float(np.sum(p * d1 * d2))
+
+    # Exact Dirichlet posterior covariance scale + matching 1D finite-sample floor
+    n_pairs = float(np.sum(c))
+    scale = 1.0 / (alpha0 + 1.0)
+    if n_pairs > 0.0:
+        scale = max(scale, 1.0 / max(n_pairs + prior_total, 1.0))
+
+    var_s1 = max(w11 * scale, 1e-7)
+    var_s2 = max(w22 * scale, 1e-7)
+    cov_s12 = w12 * scale
+
+    # 2D delta-method Jacobian J = diag(dElo/ds1, dElo/ds2)
+    mu1_clamped = min(max(mu_s1, 1e-4), 1.0 - 1e-4)
+    mu2_clamped = min(max(mu_s2, 1e-4), 1.0 - 1e-4)
+    elo1 = score_to_elo(mu1_clamped)
+    elo2 = score_to_elo(mu2_clamped)
+
+    deriv1 = 400.0 / (math.log(10.0) * mu1_clamped * (1.0 - mu1_clamped))
+    deriv2 = 400.0 / (math.log(10.0) * mu2_clamped * (1.0 - mu2_clamped))
+
+    var1 = min(max(float((deriv1 ** 2) * var_s1), 1.0), 400.0 ** 2)
+    var2 = min(max(float((deriv2 ** 2) * var_s2), 1.0), 400.0 ** 2)
+    cov12 = float(deriv1 * deriv2 * cov_s12)
+
+    max_cov = 0.99 * math.sqrt(var1 * var2)
+    cov12 = min(max(cov12, -max_cov), max_cov)
+
+    return float(elo1), float(elo2), float(var1), float(var2), float(cov12)

@@ -3,6 +3,7 @@ import logging
 import threading
 
 from django.db import close_old_connections, transaction
+from django.db.models import Max
 from django.utils import timezone
 
 from OpenBench.bayes.optimizer import compute_model_and_plot_data, suggest_next_points
@@ -44,6 +45,9 @@ def _serialize_eval(ev):
         'params': dict(ev.params or {}),
         'elo': ev.elo,
         'elo_var': ev.elo_var,
+        'elo_cov': ev.elo_cov,
+        'pair_group': ev.pair_group,
+        'pair_slot': ev.pair_slot,
         'games': ev.games,
         'LL': ev.LL,
         'LD': ev.LD,
@@ -64,16 +68,26 @@ def reclaim_stale_evaluations(bayes_run, stale_minutes=STALE_ASSIGNMENT_MINUTES)
         .select_related('machine')
         .filter(bayes_run=bayes_run, status=BayesEvaluation.Status.ASSIGNED)
     )
-    stale_ids = []
+    stale_ids = set()
     for ev in assigned:
         if ev.machine is None:
             if ev.assigned_at and ev.assigned_at < cutoff:
-                stale_ids.append(ev.id)
+                stale_ids.add(ev.id)
         else:
             switched = ev.machine.workload != bayes_run.tune_id
             offline = ev.machine.updated < cutoff
             if switched or offline:
-                stale_ids.append(ev.id)
+                stale_ids.add(ev.id)
+
+    # Abandon paired ASSIGNED evaluations together so half-pairs are never left dangling
+    stale_groups = {
+        ev.pair_group for ev in assigned
+        if ev.id in stale_ids and ev.pair_group is not None
+    }
+    if stale_groups:
+        for ev in assigned:
+            if ev.pair_group in stale_groups:
+                stale_ids.add(ev.id)
 
     if stale_ids:
         BayesEvaluation.objects.filter(id__in=stale_ids).update(status=BayesEvaluation.Status.ABANDONED)
@@ -121,11 +135,25 @@ def process_bayes_run(bayes_run_id):
     active_workers = Machine.objects.filter(
         workload=bayes_run.tune_id, updated__gte=recent_cutoff
     ).count()
-    target_buffer = min(MAX_QUEUE_BUFFER, max(MIN_QUEUE_BUFFER, active_workers + 2))
 
+    is_paired = (bayes_run.pairing_mode == BayesRun.PairingMode.PAIRED_4GAME)
     remaining_budget = max(0, bayes_run.iterations - len(completed) - len(assigned))
-    desired_queued = 0 if (bayes_run.tune.finished or bayes_run.tune.deleted) else min(target_buffer, remaining_budget)
-    need_refill = len(queued) < desired_queued
+    is_closed = bayes_run.tune.finished or bayes_run.tune.deleted
+
+    if is_paired:
+        target_pairs = min(MAX_QUEUE_BUFFER // 2, max(MIN_QUEUE_BUFFER // 2, active_workers + 2))
+        remaining_pairs = (remaining_budget + 1) // 2 if remaining_budget > 0 else 0
+        desired_pairs = 0 if is_closed else min(target_pairs, remaining_pairs)
+        queued_groups = {}
+        for qev in queued:
+            if qev.pair_group is not None:
+                queued_groups.setdefault(qev.pair_group, set()).add(qev.pair_slot)
+        complete_queued_pairs = sum(1 for slots in queued_groups.values() if 0 in slots and 1 in slots)
+        need_refill = complete_queued_pairs < desired_pairs
+    else:
+        target_buffer = min(MAX_QUEUE_BUFFER, max(MIN_QUEUE_BUFFER, active_workers + 2))
+        desired_queued = 0 if is_closed else min(target_buffer, remaining_budget)
+        need_refill = len(queued) < desired_queued
 
     if not bayes_run.dirty and not need_refill:
         return False
@@ -141,25 +169,47 @@ def process_bayes_run(bayes_run_id):
 
     # When dirty (new observation or live bounds edit), replace stale QUEUED points
     # so workers immediately receive candidates from the updated GP / bounds.
-    replace_queued = bayes_run.dirty and desired_queued > 0
-    if replace_queued:
-        pending_for_kb = [_serialize_eval(e) for e in assigned]
-        n_to_generate = desired_queued
-    else:
-        pending_for_kb = pending_data
-        n_to_generate = max(0, desired_queued - len(queued))
-
     new_points = []
-    if n_to_generate > 0:
-        new_points = suggest_next_points(
-            param_specs=param_specs,
-            completed_evals=completed_data,
-            pending_evals=pending_for_kb,
-            n_needed=n_to_generate,
-            n_initial_points=bayes_run.n_initial_points,
-            acq_function=bayes_run.acq_function,
-            seed=bayes_run.random_seed,
-        )
+    new_pairs = []
+    if is_paired:
+        replace_queued = bayes_run.dirty and desired_pairs > 0
+        if replace_queued:
+            pending_for_kb = [_serialize_eval(e) for e in assigned]
+            n_pairs_to_generate = desired_pairs
+        else:
+            pending_for_kb = pending_data
+            n_pairs_to_generate = max(0, desired_pairs - complete_queued_pairs)
+
+        if n_pairs_to_generate > 0:
+            new_pairs = suggest_next_points(
+                param_specs=param_specs,
+                completed_evals=completed_data,
+                pending_evals=pending_for_kb,
+                n_needed=n_pairs_to_generate,
+                n_initial_points=bayes_run.n_initial_points,
+                acq_function=bayes_run.acq_function,
+                seed=bayes_run.random_seed,
+                paired=True,
+            )
+    else:
+        replace_queued = bayes_run.dirty and desired_queued > 0
+        if replace_queued:
+            pending_for_kb = [_serialize_eval(e) for e in assigned]
+            n_to_generate = desired_queued
+        else:
+            pending_for_kb = pending_data
+            n_to_generate = max(0, desired_queued - len(queued))
+
+        if n_to_generate > 0:
+            new_points = suggest_next_points(
+                param_specs=param_specs,
+                completed_evals=completed_data,
+                pending_evals=pending_for_kb,
+                n_needed=n_to_generate,
+                n_initial_points=bayes_run.n_initial_points,
+                acq_function=bayes_run.acq_function,
+                seed=bayes_run.random_seed,
+            )
 
     # --- Short atomic write transaction ---
     with transaction.atomic():
@@ -168,7 +218,27 @@ def process_bayes_run(bayes_run_id):
             BayesEvaluation.objects.filter(
                 bayes_run=locked, status=BayesEvaluation.Status.QUEUED
             ).delete()
-        if new_points:
+        if is_paired and new_pairs:
+            next_group = (locked.evaluations.aggregate(m=Max('pair_group'))['m'] or 0) + 1
+            rows = []
+            for pt0, pt1 in new_pairs:
+                rows.append(BayesEvaluation(
+                    bayes_run=locked,
+                    status=BayesEvaluation.Status.QUEUED,
+                    params=pt0,
+                    pair_group=next_group,
+                    pair_slot=0,
+                ))
+                rows.append(BayesEvaluation(
+                    bayes_run=locked,
+                    status=BayesEvaluation.Status.QUEUED,
+                    params=pt1,
+                    pair_group=next_group,
+                    pair_slot=1,
+                ))
+                next_group += 1
+            BayesEvaluation.objects.bulk_create(rows)
+        elif new_points:
             BayesEvaluation.objects.bulk_create([
                 BayesEvaluation(
                     bayes_run=locked,

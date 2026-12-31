@@ -3,10 +3,10 @@ import re
 import warnings
 
 import numpy as np
+from scipy.linalg import cho_solve, solve_triangular
 from scipy.optimize import minimize
 from scipy.stats import norm, qmc
 from sklearn.exceptions import ConvergenceWarning
-from sklearn.gaussian_process import GaussianProcessRegressor
 from sklearn.gaussian_process.kernels import ConstantKernel, Matern, WhiteKernel
 
 MAX_BAYES_PARAMS = 20
@@ -304,40 +304,285 @@ class ParameterSpace:
 
 
 # ---------------------------------------------------------------------------
-# Heteroscedastic GP + PVRS / EI / LCB Optimizer
+# Heteroscedastic Correlated-Noise GP + PVRS / EI / LCB Optimizer
 # ---------------------------------------------------------------------------
 
-def _build_gp(dim, alpha_norm, seed=0):
+class CorrelatedGaussianProcess:
+    """Lightweight GP supporting a full symmetric positive-definite noise covariance matrix.
+
+    Reuses sklearn kernel primitives (ConstantKernel, Matern, WhiteKernel) and optimizes
+    hyperparameters via L-BFGS-B with exact analytic NLML gradients and random restarts.
+    """
+
+    def __init__(
+        self,
+        kernel,
+        noise_cov=None,
+        normalize_y=True,
+        n_restarts_optimizer=3,
+        random_state=0,
+    ):
+        self.kernel = kernel
+        self.noise_cov = noise_cov
+        self.normalize_y = bool(normalize_y)
+        self.n_restarts_optimizer = int(n_restarts_optimizer)
+        self.random_state = random_state
+
+        self.kernel_ = None
+        self.X_train_ = None
+        self.y_train_ = None
+        self.L_ = None
+        self.alpha_ = None
+        self._y_train_mean = 0.0
+        self._y_train_std = 1.0
+        self.log_marginal_likelihood_value_ = -np.inf
+
+    @staticmethod
+    def _normalize_noise_cov(noise_cov, n):
+        if noise_cov is None:
+            return np.full((n, n), 0.0, dtype=float) + 1e-10 * np.eye(n, dtype=float)
+        arr = np.asarray(noise_cov, dtype=float)
+        if arr.ndim == 0:
+            return float(arr) * np.eye(n, dtype=float)
+        if arr.ndim == 1:
+            if arr.shape[0] != n:
+                raise ValueError(f'noise_cov length {arr.shape[0]} does not match N={n}')
+            return np.diag(arr)
+        if arr.shape != (n, n):
+            raise ValueError(f'noise_cov shape {arr.shape} does not match ({n}, {n})')
+        return 0.5 * (arr + arr.T)
+
+    @staticmethod
+    def _cholesky_with_jitter(K):
+        try:
+            return np.linalg.cholesky(K)
+        except np.linalg.LinAlgError:
+            n = K.shape[0]
+            eye = np.eye(n, dtype=float)
+            for jitter in (1e-10, 1e-8, 1e-6, 1e-4, 1e-2):
+                try:
+                    return np.linalg.cholesky(K + jitter * eye)
+                except np.linalg.LinAlgError:
+                    continue
+            raise
+
+    def log_marginal_likelihood(self, theta=None, eval_gradient=False):
+        kernel = self.kernel_.clone_with_theta(theta) if theta is not None else self.kernel_
+        if eval_gradient:
+            K, K_grad = kernel(self.X_train_, eval_gradient=True)
+        else:
+            K = kernel(self.X_train_, eval_gradient=False)
+
+        K_total = K + self._noise_cov_
+        try:
+            L = np.linalg.cholesky(K_total)
+        except np.linalg.LinAlgError:
+            if eval_gradient:
+                return -np.inf, np.zeros_like(kernel.theta)
+            return -np.inf
+
+        y = self.y_train_
+        alpha = cho_solve((L, True), y)
+        lml = (
+            -0.5 * float(np.dot(y, alpha))
+            - float(np.sum(np.log(np.diag(L))))
+            - 0.5 * len(y) * math.log(2.0 * math.pi)
+        )
+        if not eval_gradient:
+            return lml
+
+        # d(LML)/d(theta_k) = 0.5 * tr((alpha alpha^T - K_total^-1) dK/dtheta_k)
+        K_inv = cho_solve((L, True), np.eye(len(y), dtype=float))
+        W = np.outer(alpha, alpha) - K_inv
+        grad = 0.5 * np.einsum('ij,ijk->k', W, K_grad)
+        return lml, grad
+
+    def fit(self, X, y, noise_cov=None):
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        y = np.asarray(y, dtype=float).ravel()
+        n = X.shape[0]
+        if y.shape[0] != n:
+            raise ValueError(f'X has {n} samples but y has {y.shape[0]}')
+
+        if self.normalize_y:
+            self._y_train_mean = float(np.mean(y))
+            y_std = float(np.std(y))
+            self._y_train_std = y_std if y_std > 1e-6 else 1.0
+            y_norm = (y - self._y_train_mean) / self._y_train_std
+        else:
+            self._y_train_mean = 0.0
+            self._y_train_std = 1.0
+            y_norm = y.copy()
+
+        nc = self.noise_cov if noise_cov is None else noise_cov
+        self._noise_cov_ = self._normalize_noise_cov(nc, n)
+        self.X_train_ = X.copy()
+        self.y_train_ = y_norm
+        self.kernel_ = self.kernel.clone_with_theta(self.kernel.theta)
+
+        bounds = self.kernel_.bounds
+        if bounds is not None and len(bounds) > 0:
+            def obj_func(theta):
+                lml, grad = self.log_marginal_likelihood(theta, eval_gradient=True)
+                if not np.isfinite(lml) or not np.all(np.isfinite(grad)):
+                    return 1e25, np.zeros_like(theta)
+                return -lml, -grad
+
+            optima = []
+            starts = [self.kernel_.theta.copy()]
+            if self.n_restarts_optimizer > 0:
+                rng = np.random.default_rng(self.random_state)
+                finite_mask = np.isfinite(bounds[:, 0]) & np.isfinite(bounds[:, 1])
+                for _ in range(self.n_restarts_optimizer):
+                    t0 = self.kernel_.theta.copy()
+                    t0[finite_mask] = rng.uniform(bounds[finite_mask, 0], bounds[finite_mask, 1])
+                    starts.append(t0)
+
+            for t0 in starts:
+                try:
+                    res = minimize(
+                        obj_func,
+                        t0,
+                        method='L-BFGS-B',
+                        jac=True,
+                        bounds=bounds,
+                    )
+                    if np.isfinite(res.fun):
+                        optima.append((float(res.fun), res.x.copy()))
+                except Exception:
+                    continue
+
+            if optima:
+                best_nlml, best_theta = min(optima, key=lambda item: item[0])
+                self.kernel_.theta = best_theta
+                self.log_marginal_likelihood_value_ = -best_nlml
+            else:
+                self.log_marginal_likelihood_value_ = self.log_marginal_likelihood()
+        else:
+            self.log_marginal_likelihood_value_ = self.log_marginal_likelihood()
+
+        K_final = self.kernel_(self.X_train_) + self._noise_cov_
+        self.L_ = self._cholesky_with_jitter(K_final)
+        self.alpha_ = cho_solve((self.L_, True), self.y_train_)
+        return self
+
+    def predict(self, X, return_std=False, return_cov=False):
+        if return_std and return_cov:
+            raise RuntimeError(
+                'Not returning standard deviation of predictions when returning full covariance.'
+            )
+        X = np.atleast_2d(np.asarray(X, dtype=float))
+        K_trans = self.kernel_(X, self.X_train_)
+        y_mean = (K_trans @ self.alpha_) * self._y_train_std + self._y_train_mean
+
+        if return_cov:
+            v = solve_triangular(self.L_, K_trans.T, lower=True)
+            y_cov = (self.kernel_(X) - v.T @ v) * (self._y_train_std ** 2)
+            return y_mean, y_cov
+
+        if return_std:
+            v = solve_triangular(self.L_, K_trans.T, lower=True)
+            y_var = self.kernel_.diag(X) - np.einsum('ij,ij->j', v, v)
+            y_var = np.maximum(y_var, 0.0)
+            y_std = np.sqrt(y_var) * self._y_train_std
+            return y_mean, y_std
+
+        return y_mean
+
+    def sample_y(self, X, n_samples=1, random_state=None):
+        y_mean, y_cov = self.predict(X, return_cov=True)
+        y_cov = 0.5 * (y_cov + y_cov.T)
+        n = len(y_mean)
+
+        if isinstance(random_state, (np.random.RandomState, np.random.Generator)):
+            z = random_state.standard_normal((n, n_samples))
+        else:
+            rng = np.random.default_rng(random_state)
+            z = rng.standard_normal((n, n_samples))
+
+        diag_scale = max(float(np.mean(np.diag(y_cov))), 1.0)
+        eye = np.eye(n, dtype=float)
+        L = None
+        for jitter in (1e-10, 1e-8, 1e-6, 1e-4):
+            try:
+                L = np.linalg.cholesky(y_cov + (jitter * diag_scale) * eye)
+                break
+            except np.linalg.LinAlgError:
+                continue
+        if L is None:
+            eigvals, eigvecs = np.linalg.eigh(y_cov)
+            eigvals = np.maximum(eigvals, 0.0)
+            L = eigvecs * np.sqrt(eigvals)
+
+        return y_mean[:, None] + L @ z
+
+
+def _build_gp(dim, noise_cov_norm, seed=0):
     kernel = (
         ConstantKernel(1.0, (1e-2, 1e2))
         * Matern(length_scale=np.ones(dim), length_scale_bounds=(0.05, 10.0), nu=2.5)
         + WhiteKernel(noise_level=1e-2, noise_level_bounds=(1e-5, 10.0))
     )
-    return GaussianProcessRegressor(
+    return CorrelatedGaussianProcess(
         kernel=kernel,
-        alpha=np.asarray(alpha_norm, dtype=float),
+        noise_cov=noise_cov_norm,
         normalize_y=True,
         n_restarts_optimizer=3,
         random_state=int(seed),
     )
 
 
-def fit_gp(space, completed_evals, seed=0):
-    """Fit a heteroscedastic GP to completed evaluations.
+def _build_noise_cov_matrix(evals):
+    """Build full N x N symmetric PD noise covariance matrix (in Elo^2 units).
 
-    completed_evals: list of dicts with keys {'params', 'elo', 'elo_var'}.
+    Pairs sharing a non-None 'pair_group' get a 2x2 block using 'elo_cov' clamped
+    to |cov| <= 0.99 * sqrt(var_i * var_j). Unpaired rows remain 1x1 diagonal entries.
+    """
+    n = len(evals)
+    alpha = np.array([max(float(e['elo_var']), 1.0) for e in evals], dtype=float)
+    noise_cov = np.diag(alpha)
+
+    groups = {}
+    for idx, e in enumerate(evals):
+        pg = e.get('pair_group')
+        if pg is not None:
+            groups.setdefault(pg, []).append(idx)
+
+    for idxs in groups.values():
+        if len(idxs) != 2:
+            continue
+        i, j = idxs
+        cov_i = evals[i].get('elo_cov')
+        cov_j = evals[j].get('elo_cov')
+        vals = [float(v) for v in (cov_i, cov_j) if v is not None and math.isfinite(float(v))]
+        if not vals:
+            continue
+        cov_ij = sum(vals) / len(vals)
+        max_cov = 0.99 * math.sqrt(alpha[i] * alpha[j])
+        cov_ij = min(max(cov_ij, -max_cov), max_cov)
+        noise_cov[i, j] = cov_ij
+        noise_cov[j, i] = cov_ij
+
+    return noise_cov, alpha
+
+
+def fit_gp(space, completed_evals, seed=0):
+    """Fit a heteroscedastic (optionally correlated-noise) GP to completed evaluations.
+
+    completed_evals: list of dicts with keys {'params', 'elo', 'elo_var'} and
+                     optional {'pair_group', 'elo_cov'}.
     """
     X = np.vstack([space.encode(e['params']) for e in completed_evals])
     y = np.array([float(e['elo']) for e in completed_evals], dtype=float)
-    alpha = np.array([max(float(e['elo_var']), 1.0) for e in completed_evals], dtype=float)
+    noise_cov, alpha = _build_noise_cov_matrix(completed_evals)
 
-    # scikit-learn's normalize_y=True divides y by np.std(y) before adding alpha to the
-    # kernel diagonal, so alpha must be scaled by 1 / std(y)^2 to stay in matching units.
+    # normalize_y=True divides y by y_scale before adding noise_cov to the kernel,
+    # so noise_cov must be scaled by 1 / y_scale^2 to stay in matching units.
     y_std = float(np.std(y))
     y_scale = y_std if y_std > 1e-6 else 1.0
-    alpha_norm = alpha / (y_scale ** 2)
+    noise_cov_norm = noise_cov / (y_scale ** 2)
 
-    gp = _build_gp(space.dim, alpha_norm, seed=seed)
+    gp = _build_gp(space.dim, noise_cov_norm, seed=seed)
     with warnings.catch_warnings():
         warnings.simplefilter('ignore', ConvergenceWarning)
         warnings.simplefilter('ignore', UserWarning)
@@ -445,6 +690,134 @@ def _acquire_next_vector(space, gp, X_obs, acq_function, rng, median_var):
     return space.snap_vector(best_cand)
 
 
+def _estimate_median_rho(completed_evals):
+    """Estimate median observation noise correlation rho from completed paired evals."""
+    groups = {}
+    for idx, e in enumerate(completed_evals):
+        pg = e.get('pair_group')
+        if pg is not None:
+            groups.setdefault(pg, []).append(idx)
+
+    rhos = []
+    for idxs in groups.values():
+        if len(idxs) != 2:
+            continue
+        i, j = idxs
+        vi = max(float(completed_evals[i]['elo_var']), 1.0)
+        vj = max(float(completed_evals[j]['elo_var']), 1.0)
+        cov_i = completed_evals[i].get('elo_cov')
+        cov_j = completed_evals[j].get('elo_cov')
+        vals = [float(v) for v in (cov_i, cov_j) if v is not None and math.isfinite(float(v))]
+        if not vals:
+            continue
+        cov_ij = sum(vals) / len(vals)
+        rhos.append(cov_ij / math.sqrt(vi * vj))
+
+    if not rhos:
+        return 0.3
+    return float(min(max(float(np.median(rhos)), 0.0), 0.85))
+
+
+def _acquire_next_pair_pvrs(space, gp, rng, median_var, median_rho):
+    """Select a pair (vec1, vec2) maximizing exact 2x2 joint PVRS variance reduction."""
+    n_pool = min(3000, max(800, 250 * space.dim))
+    X_pool = space.random_vectors(n_pool, rng)
+    mu, std = gp.predict(X_pool, return_std=True)
+    std = np.maximum(std, 1e-6)
+
+    n_thompson_pool = min(400, n_pool)
+    top_k = np.argsort(mu + 2.0 * std)[-n_thompson_pool:]
+    X_sub = X_pool[top_k]
+    n_opt_samples = min(32, max(12, 3 * space.dim))
+    try:
+        samples = gp.sample_y(X_sub, n_samples=n_opt_samples, random_state=int(rng.integers(0, 2**31 - 1)))
+        opt_indices = np.argmax(samples, axis=0)
+        X_star = X_sub[np.unique(opt_indices)]
+    except Exception:
+        X_star = X_sub[np.argsort(mu[top_k])[-min(16, len(top_k)):]]
+
+    if len(X_star) == 0:
+        order = np.argsort(mu + 1.96 * std)[::-1]
+        x1 = space.snap_vector(X_pool[order[0]])
+        pt1 = space.decode(x1)
+        x2 = x1
+        for idx in order[1:]:
+            cand = space.snap_vector(X_pool[idx])
+            if space.decode(cand) != pt1:
+                x2 = cand
+                break
+        return x1, x2
+
+    n_eval_cand = min(600, n_pool)
+    cand_idx = np.argsort(mu + 2.5 * std)[-n_eval_cand:]
+    X_cand = X_pool[cand_idx]
+
+    kernel = gp.kernel_
+    K_star_cand = kernel(X_star, X_cand)
+    K_star_obs = kernel(X_star, gp.X_train_)
+    K_cand_obs = kernel(X_cand, gp.X_train_)
+
+    v_star = solve_triangular(gp.L_, K_star_obs.T, lower=True)  # (N_obs, N_star)
+    v_cand = solve_triangular(gp.L_, K_cand_obs.T, lower=True)  # (N_obs, N_cand)
+    cov_star_cand = K_star_cand - v_star.T @ v_cand             # (N_star, N_cand)
+
+    y_std = float(getattr(gp, '_y_train_std', 1.0)) or 1.0
+    var_cand = np.maximum((std[cand_idx] / y_std) ** 2, 0.0)
+    noise_var = median_var / (y_std ** 2)
+    noise_cov = median_rho * noise_var
+
+    # 1. Pick x1 via 1-point PVRS
+    vr_1pt = np.sum(cov_star_cand ** 2, axis=0) / np.maximum(var_cand + noise_var, 1e-9)
+    x1 = space.snap_vector(X_cand[int(np.argmax(vr_1pt))])
+    pt1 = space.decode(x1)
+
+    # 2. Vectorized exact 2x2 joint posterior variance reduction over X_star for (x1, x2)
+    x1_2d = np.atleast_2d(x1)
+    K_1_obs = kernel(x1_2d, gp.X_train_)
+    v_1 = solve_triangular(gp.L_, K_1_obs.T, lower=True)        # (N_obs, 1)
+    c1 = (kernel(X_star, x1_2d) - v_star.T @ v_1).ravel()       # (N_star,)
+    k11 = float(max(float(kernel.diag(x1_2d)[0]) - float(np.dot(v_1.ravel(), v_1.ravel())), 0.0))
+    k12 = (kernel(x1_2d, X_cand) - v_1.T @ v_cand).ravel()      # (N_cand,)
+    k22 = var_cand                                               # (N_cand,)
+
+    a = k11 + noise_var
+    b = k12 + noise_cov
+    d = k22 + noise_var
+    det = np.maximum(a * d - b ** 2, 1e-12)
+
+    s11 = float(np.dot(c1, c1))
+    s12 = c1 @ cov_star_cand                                     # (N_cand,)
+    s22 = np.sum(cov_star_cand ** 2, axis=0)                     # (N_cand,)
+    vr_2pt = (d * s11 - 2.0 * b * s12 + a * s22) / det
+
+    # Exclude exact vector matches to x1
+    same_mask = np.linalg.norm(X_cand - x1, axis=1) < 1e-9
+    vr_2pt = np.where(same_mask, -np.inf, vr_2pt)
+
+    # Pick highest-scoring candidate with decoded pt2 != pt1
+    order = np.argsort(vr_2pt)[::-1]
+    x2 = None
+    for idx in order:
+        if not np.isfinite(vr_2pt[idx]):
+            break
+        cand = space.snap_vector(X_cand[idx])
+        if space.decode(cand) != pt1:
+            x2 = cand
+            break
+
+    if x2 is None:
+        # Fallback: scan full pool for any point distinct from pt1
+        for row in X_pool:
+            cand = space.snap_vector(row)
+            if space.decode(cand) != pt1:
+                x2 = cand
+                break
+        if x2 is None:
+            x2 = x1.copy()
+
+    return x1, x2
+
+
 def suggest_next_points(
     param_specs,
     completed_evals,
@@ -453,17 +826,19 @@ def suggest_next_points(
     n_initial_points=10,
     acq_function='PVRS',
     seed=0,
+    paired=False,
 ):
-    """Suggest up to n_needed new candidate parameter dicts using Sobol + GP/Kriging Believer."""
+    """Suggest up to n_needed new candidate parameter dicts (or (pt1, pt2) pairs when paired=True)."""
     if n_needed <= 0:
         return []
 
     space = ParameterSpace(param_specs)
     total_existing = len(completed_evals) + len(pending_evals)
-    suggestions = []
 
     # 1. Initial exploration phase (default point first, then Sobol)
     if len(completed_evals) < max(n_initial_points, 3):
+        n_pts = 2 * n_needed if paired else n_needed
+        suggestions = []
         existing_keys = {
             tuple((s['name'], e['params'].get(s['name'])) for s in param_specs)
             for e in (completed_evals + pending_evals)
@@ -474,46 +849,131 @@ def suggest_next_points(
                 suggestions.append(default_pt)
                 existing_keys.add(tuple((s['name'], default_pt[s['name']]) for s in param_specs))
 
-        rem = n_needed - len(suggestions)
+        rem = n_pts - len(suggestions)
         if rem > 0:
             sobol_pts = space.sobol_samples(rem + 4, seed=seed, skip=total_existing)
             for pt in sobol_pts:
-                if len(suggestions) >= n_needed:
+                if len(suggestions) >= n_pts:
                     break
                 key = tuple((s['name'], pt[s['name']]) for s in param_specs)
                 if key not in existing_keys:
                     suggestions.append(pt)
                     existing_keys.add(key)
             # Fallback if duplicates occurred in tiny discrete spaces
-            while len(suggestions) < n_needed:
+            while len(suggestions) < n_pts:
                 suggestions.append(sobol_pts[len(suggestions) % len(sobol_pts)])
-        return suggestions
+
+        if not paired:
+            return suggestions
+
+        pairs = []
+        for i in range(n_needed):
+            pairs.append((suggestions[2 * i], suggestions[2 * i + 1]))
+        return pairs
 
     # 2. Bayesian Optimization phase with Kriging Believer for parallel pending points
     rng = np.random.default_rng(int(seed) + len(completed_evals) * 1009 + len(pending_evals) * 17)
     gp, X_obs, y_obs, alpha_obs = fit_gp(space, completed_evals, seed=seed)
     median_var = float(np.median(alpha_obs))
+    median_rho = _estimate_median_rho(completed_evals) if paired else 0.0
+
+    # Track fresh pair_group IDs that cannot collide with completed_evals
+    existing_pgs = [
+        int(e['pair_group']) for e in completed_evals
+        if e.get('pair_group') is not None
+    ]
+    next_pg = (max(existing_pgs) + 1) if existing_pgs else 1
 
     # Build working fantasized dataset including all ASSIGNED / already-QUEUED evaluations
     fant_evals = list(completed_evals)
     if pending_evals:
         X_pend = np.vstack([space.encode(e['params']) for e in pending_evals])
         mu_pend = gp.predict(X_pend)
+
+        # Preserve any pending pair groups with 2x2 correlated fantasy noise blocks
+        pend_pg_counts = {}
+        for e in pending_evals:
+            pg = e.get('pair_group')
+            if pg is not None:
+                pend_pg_counts[pg] = pend_pg_counts.get(pg, 0) + 1
+
+        pend_pg_map = {}
+        fant_cov = median_rho * median_var
         for e, m in zip(pending_evals, mu_pend):
-            fant_evals.append({'params': e['params'], 'elo': float(m), 'elo_var': median_var})
+            pg = e.get('pair_group')
+            if pg is not None and pend_pg_counts.get(pg, 0) == 2:
+                if pg not in pend_pg_map:
+                    pend_pg_map[pg] = next_pg
+                    next_pg += 1
+                fant_evals.append({
+                    'params': e['params'],
+                    'elo': float(m),
+                    'elo_var': median_var,
+                    'pair_group': pend_pg_map[pg],
+                    'elo_cov': fant_cov,
+                })
+            else:
+                fant_evals.append({
+                    'params': e['params'],
+                    'elo': float(m),
+                    'elo_var': median_var,
+                })
         gp, X_obs, y_obs, alpha_obs = fit_gp(space, fant_evals, seed=seed)
 
-    for _ in range(n_needed):
-        vec = _acquire_next_vector(space, gp, X_obs, acq_function, rng, median_var)
-        pt = space.decode(vec)
-        suggestions.append(pt)
+    if not paired:
+        suggestions = []
+        for _ in range(n_needed):
+            vec = _acquire_next_vector(space, gp, X_obs, acq_function, rng, median_var)
+            pt = space.decode(vec)
+            suggestions.append(pt)
 
-        if len(suggestions) < n_needed:
-            pred_mu = float(gp.predict(np.atleast_2d(vec))[0])
-            fant_evals.append({'params': pt, 'elo': pred_mu, 'elo_var': median_var})
+            if len(suggestions) < n_needed:
+                pred_mu = float(gp.predict(np.atleast_2d(vec))[0])
+                fant_evals.append({'params': pt, 'elo': pred_mu, 'elo_var': median_var})
+                gp, X_obs, y_obs, alpha_obs = fit_gp(space, fant_evals, seed=seed)
+        return suggestions
+
+    # Paired BO phase: return list of (pt1, pt2) tuples
+    pairs = []
+    fant_cov = median_rho * median_var
+    for _ in range(n_needed):
+        if acq_function == 'PVRS':
+            vec1, vec2 = _acquire_next_pair_pvrs(space, gp, rng, median_var, median_rho)
+            pt1 = space.decode(vec1)
+            pt2 = space.decode(vec2)
+        else:
+            # EI / LCB: pick x1, fantasize x1 (Kriging Believer), pick x2
+            vec1 = _acquire_next_vector(space, gp, X_obs, acq_function, rng, median_var)
+            pt1 = space.decode(vec1)
+            mu1_tmp = float(gp.predict(np.atleast_2d(vec1))[0])
+            tmp_evals = fant_evals + [{'params': pt1, 'elo': mu1_tmp, 'elo_var': median_var}]
+            gp_tmp, X_tmp, _, _ = fit_gp(space, tmp_evals, seed=seed)
+            vec2 = _acquire_next_vector(space, gp_tmp, X_tmp, acq_function, rng, median_var)
+            pt2 = space.decode(vec2)
+
+        pairs.append((pt1, pt2))
+
+        if len(pairs) < n_needed:
+            mu_pair = gp.predict(np.vstack([vec1, vec2]))
+            pg = next_pg
+            next_pg += 1
+            fant_evals.append({
+                'params': pt1,
+                'elo': float(mu_pair[0]),
+                'elo_var': median_var,
+                'pair_group': pg,
+                'elo_cov': fant_cov,
+            })
+            fant_evals.append({
+                'params': pt2,
+                'elo': float(mu_pair[1]),
+                'elo_var': median_var,
+                'pair_group': pg,
+                'elo_cov': fant_cov,
+            })
             gp, X_obs, y_obs, alpha_obs = fit_gp(space, fant_evals, seed=seed)
 
-    return suggestions
+    return pairs
 
 
 # ---------------------------------------------------------------------------

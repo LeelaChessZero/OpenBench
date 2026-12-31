@@ -84,8 +84,13 @@ def shortStatBlock(test):
             'Best: %+.2f +- %.2f Elo' % (best['elo'], 1.96 * best['elo_std'])
             if best else 'Best: N/A'
         )
+        mode_tag = (
+            '%s, Paired 4-Game' % (bayes_run.acq_function)
+            if bayes_run.pairing_mode == 'PAIRED_4GAME'
+            else bayes_run.acq_function
+        )
         statlines = [
-            'BO Tuning %d Parameters (%s)' % (bayes_run.parameters.count(), bayes_run.acq_function),
+            'BO Tuning %d Parameters (%s)' % (bayes_run.parameters.count(), mode_tag),
             '%d/%d Evaluations | %s' % (completed, bayes_run.iterations, best_line),
             '%d/%d Games Played' % (test.games, 2 * bayes_run.iterations * test.workload_size),
         ]
@@ -210,9 +215,13 @@ def shortStatBlockHTML(test):
           + _sb('sb-label', ' Elo')
             if best else _sb('sb-dim', 'Best: N/A')
         )
+        mode_suffix = (
+            _sb('sb-dim', ', ') + _sb('sb-value', 'Paired 4-Game')
+            if bayes_run.pairing_mode == 'PAIRED_4GAME' else ''
+        )
         lines = [
             _sb('sb-label', 'BO Tuning ') + _sb('sb-value', '%d' % (bayes_run.parameters.count()))
-          + _sb('sb-label', ' Parameters (') + _sb('sb-value', bayes_run.acq_function) + _sb('sb-label', ')'),
+          + _sb('sb-label', ' Parameters (') + _sb('sb-value', bayes_run.acq_function) + mode_suffix + _sb('sb-label', ')'),
             _sb('sb-value', '%d' % (completed)) + _sb('sb-dim', '/') + _sb('sb-value', '%d' % (bayes_run.iterations))
           + _sb('sb-label', ' Evals  |  ') + best_html,
             _sb('sb-value', '%d' % (test.games)) + _sb('sb-dim', '/')

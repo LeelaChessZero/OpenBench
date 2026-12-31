@@ -17,6 +17,13 @@ function toggle_bayes_custom_base() {
     }
 }
 
+function update_bayes_pairing_hint() {
+    var sel = document.getElementById('bayes_pairing_mode');
+    var hint = document.getElementById('bayes-pairing-hint');
+    if (!sel || !hint) return;
+    hint.style.display = sel.value === 'PAIRED_4GAME' ? '' : 'none';
+}
+
 function update_bayes_param_hint() {
     var ta = document.getElementById('bayes_inputs');
     var hint = document.getElementById('bayes-param-hint');

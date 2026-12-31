@@ -29,5 +29,15 @@
             <option value="PENTANOMIAL"> Pentanomial </option>
         </select>
     </div>
+    <div class="row">
+        <label for="bayes_pairing_mode"> Evaluation Mode </label>
+        <select id="bayes_pairing_mode" name="bayes_pairing_mode" onchange="update_bayes_pairing_hint();">
+            <option selected value="STANDARD"> Standard (2-game pairs vs Base) </option>
+            <option value="PAIRED_4GAME"> Paired Candidates (4-game quads vs Base) </option>
+        </select>
+    </div>
+    <div id="bayes-pairing-hint" style="margin-left: 24px; font-size: 0.8rem; color: var(--color-font2); margin-top: 4px; display: none;">
+        Plays 4 games per opening (2 for Candidate A vs Base, 2 for Candidate B vs Base) to reduce opening noise via paired covariance. Each paired job completes 2 evaluations.
+    </div>
 
 </div>
