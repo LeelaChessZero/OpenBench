@@ -65,7 +65,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 62 # Client version to send to the Server
+CLIENT_VERSION   = 63 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -1092,10 +1092,23 @@ def compute_scale_factors(workload, dev_nps, base_nps):
 
 def determine_scale_factor(config, dev_name, base_name):
 
-    # Run the benchmarks and compute the scaling NPS value
-    dev_nps  = safe_run_benchmarks(config, 'dev' , dev_name )
-    base_nps = safe_run_benchmarks(config, 'base', base_name)
-    ServerReporter.report_nps(config, dev_nps, base_nps)
+    dev_engine  = config.workload['test'].get('dev',  {}).get('engine')
+    base_engine = config.workload['test'].get('base', {}).get('engine')
+    dev_ref     = config.workload['test'].get('dev',  {}).get('scale_nps')
+    base_ref    = config.workload['test'].get('base', {}).get('scale_nps')
+    scale_nps   = config.workload['test']['scale_nps']
+
+    if dev_engine != base_engine and dev_ref is not None and base_ref is not None and dev_ref != base_ref:
+        need_dev  = bool(scale_nps and scale_nps > 0)
+        need_base = bool(base_ref  and base_ref  > 0)
+    else:
+        need_dev  = need_base = bool(scale_nps and scale_nps > 0)
+
+    # Run benchmarks only for sides that require NPS scaling
+    dev_nps  = safe_run_benchmarks(config, 'dev' , dev_name ) if need_dev  else 0
+    base_nps = safe_run_benchmarks(config, 'base', base_name) if need_base else 0
+    if need_dev or need_base:
+        ServerReporter.report_nps(config, dev_nps, base_nps)
 
     return compute_scale_factors(config.workload, dev_nps, base_nps)
 

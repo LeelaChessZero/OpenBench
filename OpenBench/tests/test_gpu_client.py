@@ -382,7 +382,7 @@ class GPUBenchTests(unittest.TestCase):
 class WorkerGPUScalingTests(unittest.TestCase):
 
     def test_client_version_bumped(self):
-        self.assertEqual(worker.CLIENT_VERSION, 62)
+        self.assertEqual(worker.CLIENT_VERSION, 63)
 
     def test_complete_workload_dispatches_gpu_bench(self):
         config = SimpleNamespace(
@@ -491,6 +491,47 @@ class WorkerGPUScalingTests(unittest.TestCase):
         dev_f, base_f = worker.compute_scale_factors(wl_net, 1000000, 90000)
         self.assertAlmostEqual(dev_f, 793267 / 1000000)
         self.assertAlmostEqual(base_f, 45000 / 90000)
+
+    def test_determine_scale_factor_skips_unscaled_dev_vs_scaled_base(self):
+        config = SimpleNamespace(
+            workload=self._make_workload('Leela-dag-preview', 0, 'Stockfish', 793267, scale_nps=0, scale_method='BASE')
+        )
+        with mock.patch.object(worker, 'safe_run_benchmarks', return_value=1000000) as bench_mock, \
+             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
+            dev_f, base_f = worker.determine_scale_factor(config, 'lc0-bin', 'sf-bin')
+
+        self.assertEqual(dev_f, 1.0)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
+        bench_mock.assert_called_once_with(config, 'base', 'sf-bin')
+        report_mock.assert_called_once_with(config, 0, 1000000)
+
+    def test_determine_scale_factor_skips_both_when_both_unscaled(self):
+        config = SimpleNamespace(
+            workload=self._make_workload('Leela', 0, 'Leela', 0, scale_nps=0, scale_method='BASE')
+        )
+        with mock.patch.object(worker, 'safe_run_benchmarks') as bench_mock, \
+             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
+            dev_f, base_f = worker.determine_scale_factor(config, 'dev-bin', 'base-bin')
+
+        self.assertEqual((dev_f, base_f), (1.0, 1.0))
+        bench_mock.assert_not_called()
+        report_mock.assert_not_called()
+
+    def test_determine_scale_factor_runs_both_when_scaled(self):
+        config = SimpleNamespace(
+            workload=self._make_workload('Leela', 0, 'Leela', 0, scale_nps=6250, scale_method='BASE')
+        )
+        with mock.patch.object(worker, 'safe_run_benchmarks', side_effect=[10000, 12500]) as bench_mock, \
+             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
+            dev_f, base_f = worker.determine_scale_factor(config, 'dev-bin', 'base-bin')
+
+        self.assertAlmostEqual(dev_f, 0.5)
+        self.assertAlmostEqual(base_f, 0.5)
+        self.assertEqual(bench_mock.call_args_list, [
+            mock.call(config, 'dev', 'dev-bin'),
+            mock.call(config, 'base', 'base-bin'),
+        ])
+        report_mock.assert_called_once_with(config, 10000, 12500)
 
 
 if __name__ == '__main__':
