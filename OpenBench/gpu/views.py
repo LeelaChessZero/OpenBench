@@ -1,5 +1,6 @@
 import json
 import re
+import urllib.parse
 import requests
 
 from django.http import JsonResponse
@@ -77,6 +78,12 @@ def gpu_benchmarks(request):
             moves = request.POST.get('moves', '').strip()
             go_args = (request.POST.get('go_args') or 'movetime 10000').strip()
             warmup_go_args = request.POST.get('warmup_go_args', 'nodes 1000').strip()
+            if request.POST.get('bench_mode') == 'bench' or go_args.lower() == 'bench':
+                go_args = 'bench'
+                warmup_go_args = ''
+                fen = ''
+                moves = ''
+                options = ''
             gpu_regex = (request.POST.get('gpu_regex') or '.').strip() or '.'
             cpu_regex = (request.POST.get('cpu_regex') or '.').strip() or '.'
             per_hardware = request.POST.get('per_hardware') in ('on', '1', 'true', 'True', 'YES')
@@ -168,6 +175,51 @@ def gpu_benchmarks(request):
             job.delete()
             return OpenBench.views.redirect(
                 request, '/gpu/benchmarks/', status='Deleted benchmark job "%s"' % label
+            )
+
+        if action == 'set_network_nps':
+            params = {}
+            split_param = (request.POST.get('split_by_cpu') or request.GET.get('split_by_cpu') or '').strip()
+            ref_param = (request.POST.get('ref_gpu') or request.GET.get('ref_gpu') or '').strip()
+            if split_param:
+                params['split_by_cpu'] = split_param
+            if ref_param:
+                params['ref_gpu'] = ref_param
+            dest = '/gpu/benchmarks/' + (('?' + urllib.parse.urlencode(params)) if params else '')
+
+            if not can_manage:
+                return OpenBench.views.redirect(
+                    request, dest, error='Approver or superuser permissions required'
+                )
+
+            try:
+                job = BenchJob.objects.get(id=int(request.POST.get('job_id', '0')))
+            except Exception:
+                return OpenBench.views.redirect(request, dest, error='Benchmark job not found')
+
+            if not job.network:
+                return OpenBench.views.redirect(
+                    request, dest, error='Benchmark job has no associated network'
+                )
+
+            try:
+                nps = int(request.POST.get('nps', ''))
+                assert nps >= 0
+            except Exception:
+                return OpenBench.views.redirect(
+                    request, dest, error='Target NPS must be a non-negative integer'
+                )
+
+            updated = Network.objects.filter(engine=job.engine, sha256=job.network).update(scale_nps=nps)
+            if not updated:
+                return OpenBench.views.redirect(
+                    request, dest, error='Network %s not found for engine %s' % (job.network, job.engine)
+                )
+
+            return OpenBench.views.redirect(
+                request,
+                dest,
+                status='Set target NPS for %s (%s) to %d' % (job.netname or job.network, job.engine, nps),
             )
 
         return OpenBench.views.redirect(request, '/gpu/benchmarks/', error='Unknown action')
