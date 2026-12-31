@@ -1,6 +1,6 @@
 import re
 
-from OpenBench.models import TestGPUScale
+from OpenBench.models import EngineConfig, Network, TestGPUScale
 
 
 def _get_gpu_config(test):
@@ -64,3 +64,34 @@ def attach_gpu_names(machines):
     for machine in machine_list:
         attach_gpu_name(machine)
     return machine_list
+
+
+def _effective_side_scale_nps(engine_name, network_sha):
+    if network_sha:
+        net_nps = Network.objects.filter(
+            engine=engine_name, sha256=network_sha
+        ).values_list('scale_nps', flat=True).first()
+        if net_nps and net_nps > 0:
+            return net_nps
+    return EngineConfig.objects.filter(name=engine_name).values_list('nps', flat=True).first()
+
+
+def format_scaling_display(workload):
+    """Format scaling summary mirroring get_workload.py + compute_scale_factors()."""
+    dev_ref = _effective_side_scale_nps(workload.dev_engine, workload.dev_network)
+    base_ref = _effective_side_scale_nps(workload.base_engine, workload.base_network)
+
+    if (
+        workload.dev_engine != workload.base_engine
+        and dev_ref is not None
+        and base_ref is not None
+        and dev_ref != base_ref
+    ):
+        dev_str = '%d NPS' % workload.scale_nps if workload.scale_nps > 0 else 'Unscaled'
+        base_str = '%d NPS' % base_ref if base_ref > 0 else 'Unscaled'
+        return 'Dev: %s | Base: %s' % (dev_str, base_str)
+
+    if workload.scale_nps <= 0:
+        return 'Unscaled (0 NPS)'
+
+    return '%s %d NPS' % (workload.scale_method, workload.scale_nps)

@@ -36,7 +36,7 @@ from django.utils import timezone
 import OpenBench.views
 import OpenBench.stats
 from OpenBench.elo_graph import get_elo_graph_data
-from OpenBench.gpu.scaling import get_workload_gpu_regex
+from OpenBench.gpu.scaling import format_scaling_display, get_workload_gpu_regex
 from OpenBench.models import *
 
 def view_workload(request, workload, workload_type):
@@ -48,8 +48,9 @@ def view_workload(request, workload, workload_type):
     # aggregate summary is fetched automatically once the page loads.
 
     data = {
-        'workload'  : workload,
-        'gpu_regex' : get_workload_gpu_regex(workload),
+        'workload'        : workload,
+        'gpu_regex'       : get_workload_gpu_regex(workload),
+        'scaling_display' : format_scaling_display(workload),
     }
 
     if workload_type == 'TEST':
