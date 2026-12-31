@@ -485,11 +485,11 @@ def events_errors(request, page=1):
 def machines(request, pk=None):
 
     if pk == None:
-        data = { 'machines' : OpenBench.gpu.scaling.annotate_machines(OpenBench.utils.getRecentMachines()) }
+        data = { 'machines' : OpenBench.gpu.scaling.attach_gpu_names(OpenBench.utils.getRecentMachines()) }
         return render(request, 'machines.html', data)
 
     try:
-        machine = OpenBench.gpu.scaling.annotate_machine(OpenBench.models.Machine.objects.get(id=int(pk)))
+        machine = OpenBench.gpu.scaling.attach_gpu_name(OpenBench.models.Machine.objects.get(id=int(pk)))
         data = { 'machine' : machine }
         return render(request, 'machine.html', data)
 

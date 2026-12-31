@@ -1,5 +1,4 @@
 import json
-import math
 import re
 import requests
 
@@ -10,8 +9,7 @@ import OpenBench.utils
 import OpenBench.views
 
 from OpenBench.gpu.bench import build_bench_matrix
-from OpenBench.gpu.scaling import annotate_machines
-from OpenBench.models import BenchJob, BenchResult, EngineConfig, GPUScale, Network, Profile
+from OpenBench.models import BenchJob, BenchResult, EngineConfig, Network, Profile
 
 
 def _user_profile(request):
@@ -20,7 +18,7 @@ def _user_profile(request):
     return Profile.objects.filter(user=request.user).first()
 
 
-def _can_edit_scales(request):
+def _can_manage_bench(request):
     profile = _user_profile(request)
     return bool(profile and (profile.approver or profile.superuser))
 
@@ -55,98 +53,9 @@ def _resolve_github_sha(repo, branch, engine):
     return data['sha']
 
 
-def gpu_scales(request):
-    can_edit = _can_edit_scales(request)
-
-    if request.method == 'POST':
-        if not can_edit:
-            return OpenBench.views.redirect(
-                request, '/gpu/scales/', error='Approver or superuser permissions required'
-            )
-
-        action = request.POST.get('action', '').strip()
-
-        if action == 'add':
-            pattern = request.POST.get('pattern', '').strip()
-            notes = request.POST.get('notes', '').strip()
-            if not pattern:
-                return OpenBench.views.redirect(request, '/gpu/scales/', error='GPU pattern cannot be empty')
-            try:
-                speed = float(request.POST.get('speed', '1.0'))
-                priority = int(request.POST.get('priority', '0') or '0')
-                assert math.isfinite(speed) and speed > 0.0
-            except Exception:
-                return OpenBench.views.redirect(
-                    request, '/gpu/scales/', error='Speed must be a positive number and priority an integer'
-                )
-
-            if GPUScale.objects.filter(pattern=pattern).exists():
-                return OpenBench.views.redirect(
-                    request, '/gpu/scales/', error='Pattern "%s" already exists' % pattern
-                )
-
-            GPUScale.objects.create(pattern=pattern, speed=speed, priority=priority, notes=notes)
-            return OpenBench.views.redirect(request, '/gpu/scales/', status='Added GPU scale "%s"' % pattern)
-
-        if action == 'update':
-            try:
-                scale = GPUScale.objects.get(id=int(request.POST.get('scale_id', '0')))
-            except Exception:
-                return OpenBench.views.redirect(request, '/gpu/scales/', error='GPU scale not found')
-
-            pattern = request.POST.get('pattern', scale.pattern).strip()
-            notes = request.POST.get('notes', scale.notes).strip()
-            if not pattern:
-                return OpenBench.views.redirect(request, '/gpu/scales/', error='GPU pattern cannot be empty')
-            try:
-                speed = float(request.POST.get('speed', scale.speed))
-                priority = int(request.POST.get('priority', scale.priority) or '0')
-                assert math.isfinite(speed) and speed > 0.0
-            except Exception:
-                return OpenBench.views.redirect(
-                    request, '/gpu/scales/', error='Speed must be a positive number and priority an integer'
-                )
-
-            if GPUScale.objects.filter(pattern=pattern).exclude(id=scale.id).exists():
-                return OpenBench.views.redirect(
-                    request, '/gpu/scales/', error='Pattern "%s" already exists' % pattern
-                )
-
-            scale.pattern = pattern
-            scale.speed = speed
-            scale.priority = priority
-            scale.notes = notes
-            scale.save()
-            return OpenBench.views.redirect(request, '/gpu/scales/', status='Updated GPU scale "%s"' % pattern)
-
-        if action == 'delete':
-            try:
-                scale = GPUScale.objects.get(id=int(request.POST.get('scale_id', '0')))
-                name = scale.pattern
-                scale.delete()
-                return OpenBench.views.redirect(request, '/gpu/scales/', status='Deleted GPU scale "%s"' % name)
-            except Exception:
-                return OpenBench.views.redirect(request, '/gpu/scales/', error='GPU scale not found')
-
-        return OpenBench.views.redirect(request, '/gpu/scales/', error='Unknown action')
-
-    scales = GPUScale.objects.all().order_by('-priority', 'pattern')
-    recent = annotate_machines(OpenBench.utils.getRecentMachines())
-    uncalibrated_machines = [m for m in recent if m.gpu_uncalibrated]
-    uncalibrated_gpus = sorted({m.gpu_name for m in uncalibrated_machines})
-
-    data = {
-        'scales': scales,
-        'uncalibrated_machines': uncalibrated_machines,
-        'uncalibrated_gpus': uncalibrated_gpus,
-        'can_edit': can_edit,
-    }
-    return OpenBench.views.render(request, 'gpu_scales.html', data)
-
-
 def gpu_benchmarks(request):
     can_create = _can_create_bench(request)
-    can_manage = _can_edit_scales(request)
+    can_manage = _can_manage_bench(request)
 
     if request.method == 'POST':
         action = request.POST.get('action', '').strip()
@@ -259,41 +168,6 @@ def gpu_benchmarks(request):
             job.delete()
             return OpenBench.views.redirect(
                 request, '/gpu/benchmarks/', status='Deleted benchmark job "%s"' % label
-            )
-
-        if action == 'sync_scales':
-            if not can_manage:
-                return OpenBench.views.redirect(
-                    request, '/gpu/benchmarks/', error='Approver or superuser permissions required'
-                )
-
-            try:
-                job = BenchJob.objects.get(id=int(request.POST.get('job_id', '0')))
-            except Exception:
-                return OpenBench.views.redirect(request, '/gpu/benchmarks/', error='Benchmark job not found')
-
-            ref_gpu = request.POST.get('ref_gpu', '').strip() or None
-            if ref_gpu and ' | ' in ref_gpu and not BenchResult.objects.filter(job=job, gpu_name=ref_gpu).exists():
-                ref_gpu = ref_gpu.split(' | ', 1)[0]
-            matrix = build_bench_matrix([job], split_by_cpu=False, ref_gpu=ref_gpu)
-
-            updated_count = 0
-            for row in matrix['rows']:
-                cell = row['cells'][0] if row['cells'] else None
-                if cell and cell['rel_speed'] is not None and cell['rel_speed'] > 0:
-                    GPUScale.objects.update_or_create(
-                        pattern=row['gpu_name'],
-                        defaults={
-                            'speed': round(cell['rel_speed'], 4),
-                            'notes': 'Synced from bench job #%d (%s)' % (job.id, job.label),
-                        },
-                    )
-                    updated_count += 1
-
-            return OpenBench.views.redirect(
-                request,
-                '/gpu/benchmarks/',
-                status='Synced %d GPU scale(s) from "%s"' % (updated_count, job.label),
             )
 
         return OpenBench.views.redirect(request, '/gpu/benchmarks/', error='Unknown action')

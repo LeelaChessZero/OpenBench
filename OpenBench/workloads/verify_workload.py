@@ -110,12 +110,13 @@ def verify_test_creation(errors, request):
 
         # Verify the Scaling Mechanisms
         (verify_scale_method   , 'scale_method'),
-        (verify_scale_nps      , 'scale_nps', 'Scale NPS'),
-        (OpenBench.gpu.scaling.verify_gpu_scale_fields,),
+        (verify_integer        , 'scale_nps', 'Scale NPS'),
+        (verify_greater_than   , 'scale_nps', 'Scale NPS', -1),
 
         # Verify the Machine Settings
         (verify_machine_regex  , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
         (verify_machine_regex  , 'uarch_regex', 'Microarch', Client.uarch_detector.UARCH_NAMES),
+        (OpenBench.gpu.scaling.verify_gpu_regex,),
 
         # Verify everything about the Adjudicaton Settings
         (verify_syzygy_field   , 'syzygy_adj', 'Syzygy Adjudication'),
@@ -154,12 +155,13 @@ def verify_tune_creation(errors, request):
 
         # Verify the Scaling Mechanisms
         (verify_scale_method   , 'scale_method'),
-        (verify_scale_nps      , 'scale_nps', 'Scale NPS'),
-        (OpenBench.gpu.scaling.verify_gpu_scale_fields,),
+        (verify_integer        , 'scale_nps', 'Scale NPS'),
+        (verify_greater_than   , 'scale_nps', 'Scale NPS', -1),
 
         # Verify the Machine Settings
         (verify_machine_regex         , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
         (verify_machine_regex         , 'uarch_regex', 'Microarch', Client.uarch_detector.UARCH_NAMES),
+        (OpenBench.gpu.scaling.verify_gpu_regex,),
 
         # Verify everything about the Adjudicaton Settings
         (verify_syzygy_field          , 'syzygy_adj', 'Syzygy Adjudication'),
@@ -220,12 +222,13 @@ def verify_datagen_creation(errors, request):
 
         # Verify the Scaling Mechanisms
         (verify_scale_method   , 'scale_method'),
-        (verify_scale_nps      , 'scale_nps', 'Scale NPS'),
-        (OpenBench.gpu.scaling.verify_gpu_scale_fields,),
+        (verify_integer        , 'scale_nps', 'Scale NPS'),
+        (verify_greater_than   , 'scale_nps', 'Scale NPS', -1),
 
         # Verify the Machine Settings
         (verify_machine_regex  , 'isa_regex', 'ISA', Client.isa_detector.ISA_NAMES),
         (verify_machine_regex  , 'uarch_regex', 'Microarch', Client.uarch_detector.UARCH_NAMES),
+        (OpenBench.gpu.scaling.verify_gpu_regex,),
 
         # Verify everything about the Adjudicaton Settings
         (verify_syzygy_field   , 'syzygy_adj', 'Syzygy Adjudication'),
@@ -402,11 +405,6 @@ def verify_scale_method(errors, request, field):
     except:
         choices = [f[0] for f in Test.ScaleMethod.choices]
         errors.append('Unknown Scale Method. Expected one of {%s}.' % (', '.join(choices)))
-
-def verify_scale_nps(errors, request, field, field_name):
-    if OpenBench.gpu.scaling.uses_gpu_scaling(request): return
-    verify_integer(errors, request, field, field_name)
-    verify_greater_than(errors, request, field, field_name, -1)
 
 
 def collect_github_info(errors, request, field):

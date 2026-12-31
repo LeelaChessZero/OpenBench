@@ -192,7 +192,6 @@ class Test(Model):
         DEV  = 'DEV' , 'DEV'
         BASE = 'BASE', 'BASE'
         BOTH = 'BOTH', 'BOTH'
-        GPU  = 'GPU' , 'GPU'
 
     # Misc information
     author      = CharField(max_length=64)
@@ -500,24 +499,13 @@ class BayesEvaluation(Model):
     elo     = FloatField(null=True, blank=True)
     elo_var = FloatField(null=True, blank=True)
 
-class GPUScale(Model):
-
-    pattern  = CharField(max_length=128, unique=True)
-    speed    = FloatField(default=1.0)
-    priority = IntegerField(default=0)
-    notes    = CharField(max_length=256, blank=True, default='')
-
-    def __str__(self):
-        return '%s (%.3fx)' % (self.pattern, self.speed)
-
 class TestGPUScale(Model):
 
     test      = OneToOneField(Test, on_delete=CASCADE, related_name='gpu_scale_config')
-    overrides = JSONField(default=dict, blank=True)
     gpu_regex = CharField(max_length=128, default='.')
 
     def __str__(self):
-        return 'Test #%d GPU Scale' % (self.test_id)
+        return 'Test #%d GPU Regex' % (self.test_id)
 
 class BenchJob(Model):
 

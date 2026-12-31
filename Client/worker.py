@@ -65,7 +65,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 60 # Client version to send to the Server
+CLIENT_VERSION   = 61 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -1048,20 +1048,18 @@ def find_pgn_error(reason, command):
 
 def compute_scale_factors(workload, dev_nps, base_nps):
 
-    # Per-engine scale_nps: 0 means GPU/unscaled by default; >0 scales by bench NPS.
-    # For mixed GPU/CPU tests, scale each side independently (GPU side uses test.scale_nps
-    # if explicitly nonzero, else 1.0). When both sides are GPU or both are CPU, fall
-    # through to test.scale_nps + scale_method (returning 1.0 if scale_nps <= 0).
-    dev_ref   = workload['test']['dev'].get('scale_nps')
-    base_ref  = workload['test']['base'].get('scale_nps')
-    scale_nps = workload['test']['scale_nps']
+    # Scale each side independently for cross-engine matches with different target NPS
+    # (e.g. Leela vs Stockfish): Dev uses test.scale_nps, Base uses base.scale_nps.
+    # Otherwise (same engine or matching targets), keep a single shared factor via scale_method.
+    dev_engine  = workload['test']['dev'].get('engine')
+    base_engine = workload['test']['base'].get('engine')
+    dev_ref     = workload['test']['dev'].get('scale_nps')
+    base_ref    = workload['test']['base'].get('scale_nps')
+    scale_nps   = workload['test']['scale_nps']
 
-    if (dev_ref == 0) != (base_ref == 0):
-        gpu_ref     = scale_nps if (scale_nps and scale_nps > 0) else 0
-        dev_target  = gpu_ref if dev_ref  == 0 else dev_ref
-        base_target = gpu_ref if base_ref == 0 else base_ref
-        dev_factor  = (dev_target  / dev_nps ) if dev_target  else 1.0
-        base_factor = (base_target / base_nps) if base_target else 1.0
+    if dev_engine != base_engine and dev_ref is not None and base_ref is not None and dev_ref != base_ref:
+        dev_factor  = (scale_nps / dev_nps ) if (scale_nps and scale_nps > 0) else 1.0
+        base_factor = (base_ref  / base_nps) if (base_ref  and base_ref  > 0) else 1.0
         print ('\nScale Factor (Dev ): %.4f' % (dev_factor))
         print ('Scale Factor (Base): %.4f' % (base_factor))
         return dev_factor, base_factor
@@ -1093,32 +1091,6 @@ def compute_scale_factors(workload, dev_nps, base_nps):
 
 
 def determine_scale_factor(config, dev_name, base_name):
-
-    # Server-assigned GPU relative speed scale factor applies to GPU sides (scale_nps == 0)
-    if config.workload['test'].get('scale_factor') is not None:
-        gpu_factor = float(config.workload['test']['scale_factor'])
-        dev_ref    = config.workload['test'].get('dev',  {}).get('scale_nps')
-        base_ref   = config.workload['test'].get('base', {}).get('scale_nps')
-        dev_cpu    = bool(dev_ref  and dev_ref  > 0)
-        base_cpu   = bool(base_ref and base_ref > 0)
-
-        if config.workload['test'].get('gpu_scale_fallback'):
-            print ('\nScale Factor (GPU Fallback - uncalibrated): %.4f' % (gpu_factor))
-        else:
-            print ('\nScale Factor (Server GPU): %.4f' % (gpu_factor))
-
-        if not dev_cpu and not base_cpu:
-            return gpu_factor, gpu_factor
-
-        dev_nps  = safe_run_benchmarks(config, 'dev' , dev_name ) if dev_cpu  else 0
-        base_nps = safe_run_benchmarks(config, 'base', base_name) if base_cpu else 0
-        ServerReporter.report_nps(config, dev_nps, base_nps)
-
-        dev_factor  = (dev_ref  / dev_nps ) if dev_cpu  else gpu_factor
-        base_factor = (base_ref / base_nps) if base_cpu else gpu_factor
-        print ('\nScale Factor (Dev ): %.4f' % (dev_factor))
-        print ('Scale Factor (Base): %.4f' % (base_factor))
-        return dev_factor, base_factor
 
     # Run the benchmarks and compute the scaling NPS value
     dev_nps  = safe_run_benchmarks(config, 'dev' , dev_name )

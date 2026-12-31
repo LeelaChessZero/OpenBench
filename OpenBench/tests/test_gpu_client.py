@@ -341,86 +341,7 @@ class GPUBenchTests(unittest.TestCase):
 class WorkerGPUScalingTests(unittest.TestCase):
 
     def test_client_version_bumped(self):
-        self.assertEqual(worker.CLIENT_VERSION, 60)
-
-    def test_determine_scale_factor_gpu_short_circuit(self):
-        config = SimpleNamespace(
-            workload={
-                'test': {
-                    'scale_factor': 0.5,
-                    'gpu_scale_fallback': False,
-                    'scale_method': 'GPU',
-                    'scale_nps': 10000,
-                    'dev': {'scale_nps': 0},
-                    'base': {'scale_nps': 0},
-                }
-            }
-        )
-        with mock.patch.object(worker, 'safe_run_benchmarks') as bench_mock, \
-             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
-            factor = worker.determine_scale_factor(config, 'dev-bin', 'base-bin')
-
-        self.assertEqual(factor, (0.5, 0.5))
-        bench_mock.assert_not_called()
-        report_mock.assert_not_called()
-
-    def test_determine_scale_factor_gpu_vs_cpu(self):
-        config = SimpleNamespace(
-            workload={
-                'test': {
-                    'scale_factor': 0.5,
-                    'gpu_scale_fallback': False,
-                    'scale_method': 'GPU',
-                    'dev': {'scale_nps': 0},
-                    'base': {'scale_nps': 793267},
-                }
-            }
-        )
-        with mock.patch.object(worker, 'safe_run_benchmarks', return_value=1000000) as bench_mock, \
-             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
-            dev_f, base_f = worker.determine_scale_factor(config, 'lc0-bin', 'sf-bin')
-
-        self.assertAlmostEqual(dev_f, 0.5)
-        self.assertAlmostEqual(base_f, 793267 / 1000000)
-        bench_mock.assert_called_once_with(config, 'base', 'sf-bin')
-        report_mock.assert_called_once_with(config, 0, 1000000)
-
-    def test_determine_scale_factor_cpu_vs_gpu(self):
-        config = SimpleNamespace(
-            workload={
-                'test': {
-                    'scale_factor': 2.0,
-                    'gpu_scale_fallback': False,
-                    'scale_method': 'GPU',
-                    'dev': {'scale_nps': 793267},
-                    'base': {'scale_nps': 0},
-                }
-            }
-        )
-        with mock.patch.object(worker, 'safe_run_benchmarks', return_value=793267) as bench_mock, \
-             mock.patch.object(worker.ServerReporter, 'report_nps') as report_mock:
-            dev_f, base_f = worker.determine_scale_factor(config, 'sf-bin', 'lc0-bin')
-
-        self.assertAlmostEqual(dev_f, 1.0)
-        self.assertAlmostEqual(base_f, 2.0)
-        bench_mock.assert_called_once_with(config, 'dev', 'sf-bin')
-        report_mock.assert_called_once_with(config, 793267, 0)
-
-    def test_determine_scale_factor_gpu_fallback(self):
-        config = SimpleNamespace(
-            workload={
-                'test': {
-                    'scale_factor': 1.0,
-                    'gpu_scale_fallback': True,
-                    'scale_method': 'GPU',
-                }
-            }
-        )
-        with mock.patch.object(worker, 'safe_run_benchmarks') as bench_mock:
-            factor = worker.determine_scale_factor(config, 'dev-bin', 'base-bin')
-
-        self.assertEqual(factor, (1.0, 1.0))
-        bench_mock.assert_not_called()
+        self.assertEqual(worker.CLIENT_VERSION, 61)
 
     def test_complete_workload_dispatches_gpu_bench(self):
         config = SimpleNamespace(
@@ -453,56 +374,82 @@ class WorkerGPUScalingTests(unittest.TestCase):
             cfg.determine_gpu()
         self.assertEqual(cfg.gpu_name, 'NVIDIA L40S')
 
-    def _make_classic_workload(self, dev_ref, base_ref, scale_nps, scale_method='BASE'):
+    def _make_workload(self, dev_engine, dev_ref, base_engine, base_ref, scale_nps, scale_method='BASE'):
         return {
             'test': {
                 'scale_nps': scale_nps,
                 'scale_method': scale_method,
-                'dev': {'scale_nps': dev_ref},
-                'base': {'scale_nps': base_ref},
+                'dev': {'engine': dev_engine, 'scale_nps': dev_ref},
+                'base': {'engine': base_engine, 'scale_nps': base_ref},
             }
         }
 
-    def test_compute_scale_factors_gpu_vs_gpu_unscaled(self):
-        wl = self._make_classic_workload(0, 0, scale_nps=0, scale_method='BASE')
+    def test_compute_scale_factors_same_engine_cpu(self):
+        wl = self._make_workload('Stockfish', 793267, 'Stockfish', 793267, scale_nps=793267, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl, 1500000, 1000000)
+        self.assertAlmostEqual(dev_f, 793267 / 1000000)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
+
+    def test_compute_scale_factors_same_engine_gpu_unscaled(self):
+        wl = self._make_workload('Leela', 0, 'Leela', 0, scale_nps=0, scale_method='BASE')
         self.assertEqual(worker.compute_scale_factors(wl, 10000, 12500), (1.0, 1.0))
 
-    def test_compute_scale_factors_gpu_vs_gpu_explicit_scale_nps(self):
+    def test_compute_scale_factors_same_engine_gpu_scaled(self):
         # BASE
-        wl_base = self._make_classic_workload(0, 0, scale_nps=6250, scale_method='BASE')
-        dev_f, base_f = worker.compute_scale_factors(wl_base, 10000, 12500)
+        wl_base = self._make_workload('Leela', 0, 'Leela', 0, scale_nps=45000, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl_base, 30000, 90000)
         self.assertAlmostEqual(dev_f, 0.5)
         self.assertAlmostEqual(base_f, 0.5)
 
         # DEV
-        wl_dev = self._make_classic_workload(0, 0, scale_nps=6250, scale_method='DEV')
-        dev_f, base_f = worker.compute_scale_factors(wl_dev, 10000, 12500)
-        self.assertAlmostEqual(dev_f, 0.625)
-        self.assertAlmostEqual(base_f, 0.625)
+        wl_dev = self._make_workload('Leela', 0, 'Leela', 0, scale_nps=45000, scale_method='DEV')
+        dev_f, base_f = worker.compute_scale_factors(wl_dev, 30000, 90000)
+        self.assertAlmostEqual(dev_f, 1.5)
+        self.assertAlmostEqual(base_f, 1.5)
 
         # BOTH
-        wl_both = self._make_classic_workload(0, 0, scale_nps=6250, scale_method='BOTH')
-        dev_f, base_f = worker.compute_scale_factors(wl_both, 10000, 12500)
-        self.assertAlmostEqual(dev_f, (0.625 + 0.5) / 2)
-        self.assertAlmostEqual(base_f, (0.625 + 0.5) / 2)
+        wl_both = self._make_workload('Leela', 0, 'Leela', 0, scale_nps=45000, scale_method='BOTH')
+        dev_f, base_f = worker.compute_scale_factors(wl_both, 30000, 90000)
+        self.assertAlmostEqual(dev_f, 1.0)
+        self.assertAlmostEqual(base_f, 1.0)
 
-    def test_compute_scale_factors_gpu_vs_cpu_unscaled_gpu(self):
-        wl = self._make_classic_workload(0, 793267, scale_nps=0, scale_method='BASE')
-        dev_f, base_f = worker.compute_scale_factors(wl, 12500, 1000000)
+    def test_compute_scale_factors_leela_lc5_vs_leela_shared_factor(self):
+        wl = self._make_workload('Leela-lc5', 6250, 'Leela', 6250, scale_nps=45000, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl, 30000, 90000)
+        self.assertAlmostEqual(dev_f, 0.5)
+        self.assertAlmostEqual(base_f, 0.5)
+
+    def test_compute_scale_factors_leela_vs_stockfish(self):
+        # Leela (dev_ref=0) with form scale_nps=45000 vs Stockfish (793267)
+        wl = self._make_workload('Leela', 0, 'Stockfish', 793267, scale_nps=45000, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl, 90000, 1000000)
+        self.assertAlmostEqual(dev_f, 45000 / 90000)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
+
+        # Leela (dev_ref=6250) with form override scale_nps=45000 vs Stockfish (793267)
+        wl_override = self._make_workload('Leela', 6250, 'Stockfish', 793267, scale_nps=45000, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl_override, 90000, 1000000)
+        self.assertAlmostEqual(dev_f, 45000 / 90000)
+        self.assertAlmostEqual(base_f, 793267 / 1000000)
+
+        # Leela unscaled (form scale_nps=0) vs Stockfish (793267)
+        wl_unscaled = self._make_workload('Leela', 0, 'Stockfish', 793267, scale_nps=0, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl_unscaled, 90000, 1000000)
         self.assertEqual(dev_f, 1.0)
         self.assertAlmostEqual(base_f, 793267 / 1000000)
 
-    def test_compute_scale_factors_gpu_vs_cpu_explicit_scale_nps(self):
-        wl = self._make_classic_workload(0, 793267, scale_nps=6250, scale_method='BASE')
-        dev_f, base_f = worker.compute_scale_factors(wl, 12500, 1000000)
-        self.assertAlmostEqual(dev_f, 6250 / 12500)
-        self.assertAlmostEqual(base_f, 793267 / 1000000)
-
-    def test_compute_scale_factors_cpu_vs_cpu_unchanged(self):
-        wl = self._make_classic_workload(793267, 793267, scale_nps=793267, scale_method='BASE')
-        dev_f, base_f = worker.compute_scale_factors(wl, 1500000, 1000000)
+    def test_compute_scale_factors_stockfish_vs_leela(self):
+        # Stockfish (793267) vs Leela (0 -> unscaled)
+        wl = self._make_workload('Stockfish', 793267, 'Leela', 0, scale_nps=793267, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl, 1000000, 50000)
         self.assertAlmostEqual(dev_f, 793267 / 1000000)
-        self.assertAlmostEqual(base_f, 793267 / 1000000)
+        self.assertEqual(base_f, 1.0)
+
+        # Stockfish (793267) vs Leela (base_ref=45000 from network/config)
+        wl_net = self._make_workload('Stockfish', 793267, 'Leela', 45000, scale_nps=793267, scale_method='BASE')
+        dev_f, base_f = worker.compute_scale_factors(wl_net, 1000000, 90000)
+        self.assertAlmostEqual(dev_f, 793267 / 1000000)
+        self.assertAlmostEqual(base_f, 45000 / 90000)
 
 
 if __name__ == '__main__':

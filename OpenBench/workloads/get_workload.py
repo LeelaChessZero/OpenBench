@@ -33,7 +33,7 @@ import OpenBench.gpu.scaling
 import OpenBench.utils
 
 from OpenBench.config import OPENBENCH_CONFIG
-from OpenBench.models import Book, EngineConfig, Result, Test
+from OpenBench.models import Book, EngineConfig, Network, Result, Test
 from OpenBench.spsa_utils import spsa_workload_assignment_dict
 
 from django.db import transaction
@@ -251,11 +251,6 @@ def workload_to_dictionary(test, result, machine):
         'scale_nps'     : test.scale_nps,
     }
 
-    if test.scale_method == 'GPU':
-        scale_factor, gpu_fallback = OpenBench.gpu.scaling.resolve_scale_factor(test, machine)
-        workload['test']['scale_factor']       = scale_factor
-        workload['test']['gpu_scale_fallback'] = gpu_fallback
-
     # Book could have been deleted after this workload was created
     book = Book.objects.filter(name=test.book_name).first()
 
@@ -270,6 +265,15 @@ def workload_to_dictionary(test, result, machine):
     dev_config  = EngineConfig.objects.get(name=test.dev_engine)
     base_config = EngineConfig.objects.get(name=test.base_engine)
 
+    def effective_scale_nps(engine_name, network_sha, config_nps):
+        if network_sha:
+            net_nps = Network.objects.filter(
+                engine=engine_name, sha256=network_sha
+            ).values_list('scale_nps', flat=True).first()
+            if net_nps and net_nps > 0:
+                return net_nps
+        return config_nps
+
     workload['test']['dev'] = {
         'id'           : test.dev.id,
         'name'         : test.dev.name,
@@ -283,7 +287,7 @@ def workload_to_dictionary(test, result, machine):
         'time_control' : test.dev_time_control,
         'build'        : dev_config.build(),
         'private'      : dev_config.private,
-        'scale_nps'    : dev_config.nps,
+        'scale_nps'    : effective_scale_nps(test.dev_engine, test.dev_network, dev_config.nps),
     }
 
     workload['test']['base'] = {
@@ -299,7 +303,7 @@ def workload_to_dictionary(test, result, machine):
         'time_control' : test.base_time_control,
         'build'        : base_config.build(),
         'private'      : base_config.private,
-        'scale_nps'    : base_config.nps,
+        'scale_nps'    : effective_scale_nps(test.base_engine, test.base_network, base_config.nps),
     }
 
     workload['distribution']   = game_distribution(test, machine)

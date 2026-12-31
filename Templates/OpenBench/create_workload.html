@@ -286,6 +286,7 @@
                 <div class="row">
                     <label></label> <div id="uarch-options" class="regex-options"></div>
                 </div>
+                {% include "OpenBench/Blocks/gpu_regex_create.html" %}
 
                 <h3 class="collapsible collapsed"> Adjudication Settings </h3>
                 <div class="row">
@@ -315,17 +316,14 @@
                             <option value="DEV"> Dev Engine </option>
                             <option value="BASE"> Base Engine </option>
                             <option value="BOTH"> Both Engines </option>
-                            <option value="GPU"> GPU Relative Speed </option>
                         {% else %}
                             <option selected value="DEV"> Engine </option>
-                            <option value="GPU"> GPU Relative Speed </option>
                         {% endif %}
                     </select>
                 </div>
                 <div class="row">
                     <label for="scale_nps"> Expected NPS </label> <input id="scale_nps" name="scale_nps">
                 </div>
-                {% include "OpenBench/Blocks/gpu_scale_create.html" %}
             </div>
         </div>
 

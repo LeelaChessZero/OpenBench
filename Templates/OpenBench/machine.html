@@ -27,7 +27,6 @@
             <tr><td class="td-label">Microarch</td><td>{{machine.info.uarch_name}}</td></tr>
             <tr><td class="td-label">CPU Name</td><td>{{machine.info.cpu_name}}</td></tr>
             <tr><td class="td-label">GPU Name</td><td>{{machine.gpu_name|default:"Unknown"}}</td></tr>
-            <tr><td class="td-label">GPU Scale</td><td>{% if machine.gpu_uncalibrated %}<a href="/gpu/scales/" style="color: #EFF891; background-color: #7A4E09; padding: 2px 6px; border-radius: 3px; font-size: 0.85em;" title="No matching GPUScale rule">uncalibrated 1.0&times;</a>{% else %}{{machine.gpu_speed|default:1|floatformat:2}}&times;{% endif %}</td></tr>
             <tr><td class="td-label">CPU Flags</td><td><pre>{{machine|cpuflagsBlock}}</pre></td></tr>
             <tr><td class="td-label">Logical Cores</td><td>{{machine.info.logical_cores}}</td></tr>
             <tr><td class="td-label">Physical Cores</td><td>{{machine.info.physical_cores}}</td></tr>
