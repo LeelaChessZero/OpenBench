@@ -220,3 +220,99 @@
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.55);
     max-width: 320px;
 }
+
+.bayes-pair-cell {
+    white-space: nowrap;
+}
+
+.bayes-pair-tag {
+    font-weight: 600;
+    color: var(--color-font1);
+}
+
+.bayes-rho-tag {
+    color: var(--color-font2);
+    font-size: 0.78rem;
+}
+
+.bayes-matrix-toggle {
+    margin-left: 4px;
+    padding: 0.1rem 0.4rem;
+    font-size: 0.72rem;
+    line-height: 1.25;
+    background: rgba(77, 163, 255, 0.12);
+    color: #4da3ff;
+    border: 1px solid rgba(77, 163, 255, 0.45);
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.bayes-matrix-toggle:hover,
+.bayes-matrix-toggle.active {
+    background: rgba(77, 163, 255, 0.28);
+    color: var(--color-font1);
+    border-color: #4da3ff;
+}
+
+.bayes-jm-detail-row {
+    background: rgba(0, 0, 0, 0.24) !important;
+}
+
+.bayes-jm-detail-cell {
+    padding: 0.55rem 0.85rem !important;
+}
+
+.bayes-jm-wrap {
+    display: inline-block;
+}
+
+.bayes-jm-caption {
+    font-size: 0.78rem;
+    color: var(--color-font2);
+    margin-bottom: 0.4rem;
+}
+
+.bayes-jm-table {
+    border-collapse: collapse;
+    font-size: 0.78rem;
+    width: auto !important;
+}
+
+.bayes-jm-table th,
+.bayes-jm-table td {
+    border: 1px solid var(--color3);
+    padding: 0.22rem 0.5rem;
+    text-align: right;
+    min-width: 34px;
+}
+
+.bayes-jm-table thead th,
+.bayes-jm-row-hdr,
+.bayes-jm-total-hdr {
+    background: rgba(255, 255, 255, 0.04);
+    color: var(--color-font2);
+    font-weight: 600;
+    text-align: center;
+}
+
+.bayes-jm-cell.bayes-jm-diag {
+    box-shadow: inset 0 0 0 1px rgba(77, 163, 255, 0.5);
+    background: rgba(77, 163, 255, 0.06);
+}
+
+.bayes-jm-cell.bayes-jm-zero {
+    color: var(--color-font2);
+    opacity: 0.45;
+}
+
+.bayes-jm-total {
+    font-weight: 600;
+    color: var(--color-font2);
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.bayes-jm-grand {
+    font-weight: 700;
+    color: var(--color-font1);
+    background: rgba(255, 255, 255, 0.06);
+}
