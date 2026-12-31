@@ -382,7 +382,7 @@ class GPUBenchTests(unittest.TestCase):
 class WorkerGPUScalingTests(unittest.TestCase):
 
     def test_client_version_bumped(self):
-        self.assertEqual(worker.CLIENT_VERSION, 63)
+        self.assertEqual(worker.CLIENT_VERSION, 64)
 
     def test_complete_workload_dispatches_gpu_bench(self):
         config = SimpleNamespace(

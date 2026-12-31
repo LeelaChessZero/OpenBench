@@ -3,7 +3,12 @@
     <!-- Best Parameters Table -->
     <div class="bayes-card">
         <div class="bayes-card-header">
-            <span class="bayes-title">Bayesian Optimization — Estimated Optimum</span>
+            <span class="bayes-title">
+                Bayesian Optimization — Estimated Optimum
+                {% if workload.bayes_run.pairing_mode == "PAIRED_4GAME" %}
+                    <span class="bayes-pill" style="margin-left: 8px; font-size: 0.75rem;">Paired 4-Game</span>
+                {% endif %}
+            </span>
             <div class="bayes-actions">
                 <span id="bayes-status-pill" class="bayes-pill">Loading...</span>
                 {% if profile.approver or profile.user.username == workload.author %}

@@ -5,6 +5,7 @@ import numpy as np
 from django.contrib.auth.models import User
 from django.test import Client as DjangoClient
 from django.test import TestCase
+from django.utils import timezone
 
 from OpenBench.bayes.optimizer import (
     MAX_BAYES_PARAMS,
@@ -14,8 +15,12 @@ from OpenBench.bayes.optimizer import (
     parse_bayes_inputs,
     suggest_next_points,
 )
-from OpenBench.bayes.stats import bayesian_elo_and_variance, reconstruct_hexanomial
-from OpenBench.bayes.watcher import process_bayes_run, serialize_param_specs
+from OpenBench.bayes.stats import (
+    bayesian_elo_and_variance,
+    paired_bayesian_elo_and_cov,
+    reconstruct_hexanomial,
+)
+from OpenBench.bayes.watcher import process_bayes_run, reclaim_stale_evaluations, serialize_param_specs
 from OpenBench.bayes.workloads import assign_bayes_workload, record_bayes_result
 from OpenBench.models import (
     BayesEvaluation,
@@ -27,6 +32,7 @@ from OpenBench.models import (
     Profile,
     Test,
 )
+from OpenBench.templatetags.mytags import shortStatBlock, shortStatBlockHTML
 
 
 class BayesStatsTests(TestCase):
@@ -437,3 +443,212 @@ class BayesMenuSplitTests(TestCase):
         self.assertEqual(filtered_resp.status_code, 200)
         self.assertContains(filtered_resp, f'/tune/{self.bayes_test.id}/')
         self.assertNotContains(filtered_resp, f'/tune/{spsa_test.id}/')
+
+
+class BayesPairedTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(username='tester', password='secret')
+        self.profile = Profile.objects.create(user=self.user, approver=True, enabled=True, engine='Lc0')
+        self.engine_cfg = EngineConfig.objects.create(
+            name='Lc0', nps=100000, source='https://github.com/LeelaChessZero/lc0', enabled=True,
+        )
+        self.machine = Machine.objects.create(
+            user=self.user,
+            info={'concurrency': 1, 'sockets': 1, 'physical_cores': 4, 'osname': 'Linux'},
+        )
+        self.dev_eng = Engine.objects.create(
+            name='dev-paired', source='https://api.github.com/repos/u/r/commits/aaa', sha='a' * 40, bench=1,
+        )
+        self.base_eng = Engine.objects.create(
+            name='base-paired', source='https://api.github.com/repos/u/r/commits/bbb', sha='b' * 40, bench=1,
+        )
+        self.paired_test = Test.objects.create(
+            author='tester',
+            dev=self.dev_eng,
+            base=self.base_eng,
+            dev_engine='Lc0',
+            base_engine='Lc0',
+            dev_options='Threads=1 Hash=16 CPuct=1.0',
+            base_options='Threads=1 Hash=16 CPuct=1.745',
+            dev_time_control='10.0+0.1',
+            base_time_control='10.0+0.1',
+            workload_size=20,
+            test_mode='BAYES',
+            approved=True,
+        )
+        self.paired_run = BayesRun.objects.create(
+            tune=self.paired_test,
+            iterations=6,
+            n_initial_points=4,
+            acq_function='PVRS',
+            outcome_model='HEXANOMIAL',
+            pairing_mode=BayesRun.PairingMode.PAIRED_4GAME,
+            random_seed=99,
+        )
+        BayesParameter.objects.bulk_create([
+            BayesParameter(
+                bayes_run=self.paired_run, name='CPuct', index=0, param_type='float',
+                min_value=0.5, max_value=4.0, prior='log-uniform', default_value='1.745',
+            ),
+            BayesParameter(
+                bayes_run=self.paired_run, name='FpuValue', index=1, param_type='float',
+                min_value=0.0, max_value=1.0, prior='uniform', default_value='0.33',
+            ),
+        ])
+        self.machine.workload = self.paired_test.id
+        self.machine.save()
+
+    def test_paired_badges_and_api_fields(self):
+        # Stat blocks and workload page show Paired 4-Game label
+        self.assertIn('Paired 4-Game', shortStatBlock(self.paired_test))
+        self.assertIn('Paired 4-Game', shortStatBlockHTML(self.paired_test))
+
+        client = DjangoClient()
+        page = client.get(f'/tune/{self.paired_test.id}/')
+        self.assertEqual(page.status_code, 200)
+        self.assertContains(page, 'Paired 4-Game')
+
+        summary_json = client.get(f'/api/bayes/{self.paired_test.id}/summary/').json()
+        self.assertEqual(summary_json['pairing_mode'], 'PAIRED_4GAME')
+
+        ev = BayesEvaluation.objects.create(
+            bayes_run=self.paired_run,
+            status=BayesEvaluation.Status.COMPLETED,
+            params={'CPuct': 1.5, 'FpuValue': 0.2},
+            pair_group=1,
+            pair_slot=0,
+            elo=12.5,
+            elo_var=16.0,
+            elo_cov=4.25,
+            games=40,
+        )
+        evals_json = client.get(f'/api/bayes/{self.paired_test.id}/evaluations/').json()
+        self.assertEqual(evals_json['pairing_mode'], 'PAIRED_4GAME')
+        self.assertEqual(evals_json['evaluations'][0]['id'], ev.id)
+        self.assertEqual(evals_json['evaluations'][0]['pair_group'], 1)
+        self.assertEqual(evals_json['evaluations'][0]['pair_slot'], 0)
+        self.assertAlmostEqual(evals_json['evaluations'][0]['elo_cov'], 4.25, places=4)
+
+    def test_paired_dispatch_ingest_reclaim_and_watcher_refill(self):
+        # Pre-seed 2 queued pairs (pair_group 1 and 2)
+        BayesEvaluation.objects.bulk_create([
+            BayesEvaluation(bayes_run=self.paired_run, status='QUEUED', params={'CPuct': 1.1, 'FpuValue': 0.2}, pair_group=1, pair_slot=0),
+            BayesEvaluation(bayes_run=self.paired_run, status='QUEUED', params={'CPuct': 2.2, 'FpuValue': 0.8}, pair_group=1, pair_slot=1),
+            BayesEvaluation(bayes_run=self.paired_run, status='QUEUED', params={'CPuct': 1.5, 'FpuValue': 0.4}, pair_group=2, pair_slot=0),
+            BayesEvaluation(bayes_run=self.paired_run, status='QUEUED', params={'CPuct': 3.0, 'FpuValue': 0.6}, pair_group=2, pair_slot=1),
+        ])
+
+        workload = {
+            'test': {
+                'id': self.paired_test.id,
+                'type': 'BAYES',
+                'dev': {'options': self.paired_test.dev_options},
+                'base': {'options': self.paired_test.base_options},
+            },
+            'distribution': {'runner-count': 1, 'pairs-per-runner': 20},
+            'spsa': None,
+            'reporting_type': '',
+        }
+        assign_bayes_workload(self.paired_test, self.machine, workload)
+
+        # Verify exact BAYES_PAIRED wire contract
+        self.assertEqual(workload['test']['type'], 'BAYES_PAIRED')
+        self.assertEqual(workload['reporting_type'], 'BULK')
+        self.assertEqual(workload['spsa'], {})
+        self.assertEqual(workload['distribution']['runner-count'], 1)
+        self.assertIn('bayes_paired', workload)
+        dev_opts = workload['bayes_paired']['dev_options']
+        self.assertEqual(len(dev_opts), 2)
+        self.assertEqual(workload['test']['dev']['options'], dev_opts[0])
+        self.assertIn('CPuct=1.1', dev_opts[0])
+        self.assertIn('CPuct=2.2', dev_opts[1])
+
+        assigned = list(
+            BayesEvaluation.objects.filter(bayes_run=self.paired_run, status='ASSIGNED').order_by('pair_slot')
+        )
+        self.assertEqual(len(assigned), 2)
+        self.assertEqual((assigned[0].pair_group, assigned[0].pair_slot), (1, 0))
+        self.assertEqual((assigned[1].pair_group, assigned[1].pair_slot), (1, 1))
+
+        # Construct a 5x5 paired matrix:
+        # Row sums (cand 0 penta): [1, 2, 5, 6, 6] (20 pairs, 40 games)
+        # Col sums (cand 1 penta): [2, 3, 6, 5, 4] (20 pairs, 40 games)
+        paired_matrix = [
+            [1, 0, 0, 0, 0],
+            [1, 1, 0, 0, 0],
+            [0, 2, 3, 0, 0],
+            [0, 0, 3, 3, 0],
+            [0, 0, 0, 2, 4],
+        ]
+        # Cand 0: LL=1, LD=2, DD=3, WL=2 (M=5), DW=6, WW=6 -> L=6, D=14, W=20
+        # Cand 1: LL=2, LD=3, DD=5, WL=1 (M=6), DW=5, WW=4 -> L=8, D=18, W=14
+        paired_trinomial = [[6, 14, 20], [8, 18, 14]]
+
+        expected_elo_a, expected_elo_b, expected_var_a, expected_var_b, expected_cov_ab = (
+            paired_bayesian_elo_and_cov(paired_matrix)
+        )
+        record_bayes_result(
+            self.paired_test, self.machine,
+            14, 32, 34,  # summed L, D, W
+            3, 5, 11, 11, 10,  # summed penta
+            paired_matrix=paired_matrix,
+            paired_trinomial=paired_trinomial,
+        )
+
+        completed = list(
+            BayesEvaluation.objects.filter(bayes_run=self.paired_run, status='COMPLETED').order_by('pair_slot')
+        )
+        self.assertEqual(len(completed), 2)
+        ev0, ev1 = completed
+        self.assertEqual((ev0.LL, ev0.LD, ev0.DD, ev0.WL, ev0.DW, ev0.WW), (1, 2, 3, 2, 6, 6))
+        self.assertEqual((ev1.LL, ev1.LD, ev1.DD, ev1.WL, ev1.DW, ev1.WW), (2, 3, 5, 1, 5, 4))
+        self.assertEqual((ev0.losses, ev0.draws, ev0.wins, ev0.games), (6, 14, 20, 40))
+        self.assertEqual((ev1.losses, ev1.draws, ev1.wins, ev1.games), (8, 18, 14, 40))
+        self.assertAlmostEqual(ev0.elo, expected_elo_a)
+        self.assertAlmostEqual(ev1.elo, expected_elo_b)
+        self.assertAlmostEqual(ev0.elo_var, expected_var_a)
+        self.assertAlmostEqual(ev1.elo_var, expected_var_b)
+        self.assertAlmostEqual(ev0.elo_cov, expected_cov_ab)
+        self.assertAlmostEqual(ev1.elo_cov, expected_cov_ab)
+        self.assertGreater(ev0.elo, ev1.elo)
+        self.assertGreater(ev0.elo_cov, 0.0)
+        self.assertEqual(ev0.joint_counts, paired_matrix)
+        self.assertEqual(ev1.joint_counts, [])
+        self.assertFalse(self.paired_test.finished)
+
+        # Reclaiming a stale evaluation abandons both rows in the pair_group together
+        old_time = timezone.now() - timezone.timedelta(minutes=30)
+        stale0 = BayesEvaluation.objects.create(
+            bayes_run=self.paired_run, status='ASSIGNED', params={'CPuct': 1.2, 'FpuValue': 0.1},
+            pair_group=9, pair_slot=0, machine=None, assigned_at=old_time,
+        )
+        stale1 = BayesEvaluation.objects.create(
+            bayes_run=self.paired_run, status='ASSIGNED', params={'CPuct': 2.5, 'FpuValue': 0.9},
+            pair_group=9, pair_slot=1, machine=self.machine, assigned_at=timezone.now(),
+        )
+        reclaimed = reclaim_stale_evaluations(self.paired_run, stale_minutes=15)
+        self.assertEqual(reclaimed, 2)
+        stale0.refresh_from_db()
+        stale1.refresh_from_db()
+        self.assertEqual(stale0.status, BayesEvaluation.Status.ABANDONED)
+        self.assertEqual(stale1.status, BayesEvaluation.Status.ABANDONED)
+
+        # Watcher refills paired queue using unmocked suggest_next_points(..., paired=True)
+        did_work = process_bayes_run(self.paired_run.id)
+        self.assertTrue(did_work)
+        queued = list(
+            BayesEvaluation.objects.filter(bayes_run=self.paired_run, status='QUEUED').order_by('pair_group', 'pair_slot')
+        )
+        self.assertEqual(len(queued), 4)  # 2 pairs = 4 evaluations (remaining budget = 4)
+        self.assertEqual(queued[0].pair_group, 10)
+        self.assertEqual(queued[0].pair_slot, 0)
+        self.assertEqual(queued[1].pair_group, 10)
+        self.assertEqual(queued[1].pair_slot, 1)
+        self.assertEqual(queued[2].pair_group, 11)
+        self.assertEqual(queued[2].pair_slot, 0)
+        self.assertEqual(queued[3].pair_group, 11)
+        self.assertEqual(queued[3].pair_slot, 1)
+        for q in queued:
+            self.assertTrue(0.5 <= q.params['CPuct'] <= 4.0)
+            self.assertTrue(0.0 <= q.params['FpuValue'] <= 1.0)

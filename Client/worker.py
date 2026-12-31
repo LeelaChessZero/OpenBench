@@ -65,7 +65,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 63 # Client version to send to the Server
+CLIENT_VERSION   = 64 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -351,7 +351,40 @@ class ServerReporter:
         return ServerReporter.report(config, 'clientBenchError', payload)
 
     @staticmethod
-    def report_results(config, batches):
+    def join_paired_batches(batches):
+
+        pairs_by_cand = { 0: {}, 1: {} }
+        for batch in batches:
+            cand_idx = batch['runner_idx']
+            if cand_idx not in pairs_by_cand:
+                continue
+            for pair in batch.get('pairs', []):
+                pairs_by_cand[cand_idx][pair['pair_idx']] = pair
+
+        common_indices   = sorted(set(pairs_by_cand[0].keys()) & set(pairs_by_cand[1].keys()))
+        paired_matrix    = [[0] * 5 for _ in range(5)]
+        paired_trinomial = [[0, 0, 0], [0, 0, 0]]
+        joined_trinomial = [0, 0, 0]
+        joined_penta     = [0, 0, 0, 0, 0]
+
+        for pair_idx in common_indices:
+            p0 = pairs_by_cand[0][pair_idx]
+            p1 = pairs_by_cand[1][pair_idx]
+
+            paired_matrix[p0['penta']][p1['penta']] += 1
+
+            for i in range(3):
+                paired_trinomial[0][i] += p0['trinomial'][i]
+                paired_trinomial[1][i] += p1['trinomial'][i]
+                joined_trinomial[i]    += p0['trinomial'][i] + p1['trinomial'][i]
+
+            joined_penta[p0['penta']] += 1
+            joined_penta[p1['penta']] += 1
+
+        return paired_matrix, paired_trinomial, joined_trinomial, joined_penta
+
+    @staticmethod
+    def report_results(config, batches, final_report=True):
 
         payload = {
 
@@ -374,6 +407,13 @@ class ServerReporter:
             payload['crashes'    ] += batch['crashes'   ]
             payload['timelosses' ] += batch['timelosses']
             payload['illegals'   ] += batch['illegals'  ]
+
+        if config.workload['test']['type'] == 'BAYES_PAIRED' and final_report:
+            paired_matrix, paired_trinomial, joined_trinomial, joined_penta = ServerReporter.join_paired_batches(batches)
+            payload['trinomial'       ] = joined_trinomial
+            payload['pentanomial'     ] = joined_penta
+            payload['paired_matrix'   ] = json.dumps(paired_matrix)
+            payload['paired_trinomial'] = json.dumps(paired_trinomial)
 
         # Collapse into a JSON friendly format for Django
         payload['trinomial'  ] = ' '.join(map(str, payload['trinomial'  ]))
@@ -527,9 +567,13 @@ class MatchRunner:
         book_name   = config.workload['test']['book']['name']
         book_suffix = book_name.split('.')[-1]
 
-        # Start position is determined partially by runner index
+        # Start position is determined partially by runner index,
+        # except for BAYES_PAIRED where both candidates play the exact same openings
         pairs = config.workload['distribution']['pairs-per-runner']
-        start = config.workload['test']['book_index'] + runner_idx * pairs
+        if config.workload['test']['type'] == 'BAYES_PAIRED':
+            start = config.workload['test']['book_index']
+        else:
+            start = config.workload['test']['book_index'] + runner_idx * pairs
 
         return '-openings file=Books/%s format=%s order=random start=%d -srand %d' % (
             book_name, book_suffix, start, config.workload['test']['book_seed'])
@@ -538,7 +582,10 @@ class MatchRunner:
     def engine_settings(config, command, branch, scale_factor, runner_idx):
 
         # Extract configuration from the Workload
-        options = config.workload['test'][branch]['options']
+        if config.workload['test']['type'] == 'BAYES_PAIRED' and branch == 'dev':
+            options = config.workload['bayes_paired']['dev_options'][runner_idx]
+        else:
+            options = config.workload['test'][branch]['options']
         engine  = config.workload['test'][branch]['engine']
         syzygy  = config.workload['test']['syzygy_wdl']
 
@@ -640,6 +687,15 @@ class MatchRunner:
         results['trinomial'  ][t2] += 1
         results['pentanomial'][p ] += 1
 
+        pair_tri = [0, 0, 0]
+        pair_tri[t1] += 1
+        pair_tri[t2] += 1
+        results.setdefault('pairs', []).append({
+            'pair_idx'  : (first - 1) // 2,
+            'penta'     : p,
+            'trinomial' : pair_tri,
+        })
+
         # Clean up results['games']
         del results['games'][first]
         del results['games'][second]
@@ -740,9 +796,11 @@ class ResultsReporter(object):
         self.last_report = 0
         self.pending     = []
 
-        # Don't report until finished, for BULK SPSA tests
-        self.bulk = self.config.workload['test']['type'] == 'SPSA'
-        self.bulk = self.bulk and self.config.workload['reporting_type'] == 'BULK'
+        # Don't report until finished, for BULK SPSA or BAYES_PAIRED tests
+        test_type = self.config.workload['test']['type']
+        self.bulk = (test_type == 'BAYES_PAIRED') or (
+            test_type == 'SPSA' and self.config.workload['reporting_type'] == 'BULK'
+        )
 
         # Block up-to 5 seconds to get a new result
         def get_next_result():
@@ -789,7 +847,7 @@ class ResultsReporter(object):
                 self.last_report = time.time()
 
             else: # Send all of the queued Results at once
-                response = ServerReporter.report_results(self.config, self.pending).json()
+                response = ServerReporter.report_results(self.config, self.pending, final_report=final_report).json()
                 self.last_report = time.time()
                 self.pending = []
 
@@ -1322,24 +1380,30 @@ def complete_workload(config):
     dev_scale_factor, base_scale_factor = determine_scale_factor(config, dev_name, base_name)
 
     # Server knows how many copies of the match runner we should run
+    is_bayes_paired = config.workload['test']['type'] == 'BAYES_PAIRED'
     runner_cnt      = config.workload['distribution']['runner-count']
+    task_cnt        = 2 if is_bayes_paired else runner_cnt
+    max_workers     = 1 if is_bayes_paired else runner_cnt
     concurrency_per = config.workload['distribution']['concurrency-per']
     pairs_per       = config.workload['distribution']['pairs-per-runner']
 
     print () # Record this information
-    print ('%d match runner copies' % (runner_cnt))
+    if is_bayes_paired:
+        print ('2 sequential paired match runner copies (BAYES_PAIRED)')
+    else:
+        print ('%d match runner copies' % (runner_cnt))
     print ('%d concurrent games per copy' % (concurrency_per))
     print ('%d total pairs per match runner copy\n' % (pairs_per))
 
     # Launch and manage all of the match runner workers
-    with ThreadPoolExecutor(max_workers=runner_cnt) as executor:
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
 
         timestamp  = time.time()
         results    = multiprocessing.Queue()
         abort_flag = threading.Event()
 
         tasks = [] # Create each of the match runner workers
-        for x in range(runner_cnt):
+        for x in range(task_cnt):
             cmd = build_runner_command(config, dev_name, base_name, (dev_scale_factor, base_scale_factor), timestamp, x)
             tasks.append(executor.submit(run_and_parse_runner, config, cmd, x, results, abort_flag, base_name))
 
@@ -1347,7 +1411,7 @@ def complete_workload(config):
         try:
             rr = ResultsReporter(config, tasks, results, abort_flag)
             rr.process_until_finished()
-            rr.send_errors(timestamp, runner_cnt, abort_flag)
+            rr.send_errors(timestamp, task_cnt, abort_flag)
             MatchRunner.kill_everything(dev_name, base_name)
 
         # Kill everything during an Exception, but print it
@@ -1356,7 +1420,7 @@ def complete_workload(config):
             MatchRunner.kill_everything(dev_name, base_name)
             raise
 
-        pgn_files = [MatchRunner.pgn_name(config, timestamp, x) for x in range(runner_cnt)]
+        pgn_files = [MatchRunner.pgn_name(config, timestamp, x) for x in range(task_cnt)]
 
         # Submit NPS stats
         if config.workload['test']['type'] in ('SPRT', 'GAMES'):
@@ -1483,6 +1547,9 @@ def run_and_parse_runner(config, command, runner_idx, results_queue, abort_flag,
 
 def run_and_parse_runner_(config, command, runner_idx, results_queue, abort_flag, base_name):
 
+    if abort_flag.is_set():
+        return
+
     print('\n[#%d] Launching match runner...\n%s\n' % (runner_idx, command))
     runner = Popen(shlex.split(command), stdout=PIPE)
 
@@ -1491,6 +1558,7 @@ def run_and_parse_runner_(config, command, runner_idx, results_queue, abort_flag
         'trinomial'   : [0, 0, 0],       # LDW
         'pentanomial' : [0, 0, 0, 0, 0], # LL DL DD DW WW
         'games'       : {},              # game_id : result_str
+        'pairs'       : [],              # completed pair records for BAYES_PAIRED
 
         'crashes'     : 0,               # " disconnect" or "connection stalls"
         'timelosses'  : 0,               # " loses on time "
@@ -1520,6 +1588,7 @@ def run_and_parse_runner_(config, command, runner_idx, results_queue, abort_flag
             results_queue.put({
                 'trinomial'     : list(results['trinomial']),
                 'pentanomial'   : list(results['pentanomial']),
+                'pairs'         : list(results['pairs']),
                 'crashes'       : results['crashes'],
                 'timelosses'    : results['timelosses'],
                 'illegals'      : results['illegals'],
@@ -1529,9 +1598,14 @@ def run_and_parse_runner_(config, command, runner_idx, results_queue, abort_flag
             # Clear out all the results, so we can start collecting a new set
             results['trinomial'  ] = [0, 0, 0]
             results['pentanomial'] = [0, 0, 0, 0, 0]
+            results['pairs'      ] = []
             results['crashes'    ] = 0
             results['timelosses' ] = 0
             results['illegals'   ] = 0
+
+    if abort_flag.is_set():
+        runner.terminate()
+    runner.wait()
 
 # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # # #
 #                                                                           #

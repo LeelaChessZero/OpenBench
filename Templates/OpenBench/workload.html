@@ -82,6 +82,7 @@
 
             {% if type == "TUNE" and is_bayes %}
                 <tr><td class="td-label">Tune Method</td><td>Bayesian Optimization ({{workload.bayes_run.acq_function}})</td></tr>
+                <tr><td class="td-label">Eval Mode</td><td>{% if workload.bayes_run.pairing_mode == "PAIRED_4GAME" %}Paired 4-Game Quads{% else %}Standard (2-Game Pairs){% endif %}</td></tr>
                 <tr><td class="td-label">Outcome Model</td><td>{{workload.bayes_run.outcome_model}}</td></tr>
                 <tr><td class="td-label">Initial Points</td><td>{{workload.bayes_run.n_initial_points}}</td></tr>
                 <tr><td class="td-label">Evaluations</td><td>{{workload.bayes_run.iterations}}</td></tr>

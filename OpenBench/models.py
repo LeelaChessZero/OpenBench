@@ -23,7 +23,7 @@ import json
 import os
 import zstandard
 
-from django.db.models import CharField, IntegerField, BigIntegerField, BooleanField, FloatField, TextField
+from django.db.models import CharField, IntegerField, SmallIntegerField, BigIntegerField, BooleanField, FloatField, TextField
 from django.db.models import JSONField, ForeignKey, DateTimeField, OneToOneField
 from django.db.models import CASCADE, PROTECT, SET_NULL, Model, TextChoices
 from django.contrib.auth.models import User
@@ -435,12 +435,17 @@ class BayesRun(Model):
         HEXANOMIAL  = 'HEXANOMIAL' , 'HEXANOMIAL'
         PENTANOMIAL = 'PENTANOMIAL', 'PENTANOMIAL'
 
+    class PairingMode(TextChoices):
+        STANDARD     = 'STANDARD'    , 'STANDARD'
+        PAIRED_4GAME = 'PAIRED_4GAME', 'PAIRED_4GAME'
+
     tune = OneToOneField(Test, on_delete=CASCADE, related_name='bayes_run')
 
     iterations       = IntegerField()
     n_initial_points = IntegerField(default=10)
     acq_function     = CharField(max_length=16, choices=AcqFunction.choices, default=AcqFunction.PVRS)
     outcome_model    = CharField(max_length=16, choices=OutcomeModel.choices, default=OutcomeModel.HEXANOMIAL)
+    pairing_mode     = CharField(max_length=16, choices=PairingMode.choices, default=PairingMode.STANDARD)
     random_seed      = IntegerField(default=0)
 
     dirty         = BooleanField(default=True)
@@ -498,6 +503,11 @@ class BayesEvaluation(Model):
 
     elo     = FloatField(null=True, blank=True)
     elo_var = FloatField(null=True, blank=True)
+
+    pair_group   = IntegerField(null=True, blank=True, db_index=True)
+    pair_slot    = SmallIntegerField(null=True, blank=True)
+    elo_cov      = FloatField(null=True, blank=True)
+    joint_counts = JSONField(default=list, blank=True)
 
 class TestGPUScale(Model):
 
