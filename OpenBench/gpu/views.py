@@ -78,6 +78,12 @@ def gpu_benchmarks(request):
             moves = request.POST.get('moves', '').strip()
             go_args = (request.POST.get('go_args') or 'movetime 10000').strip()
             warmup_go_args = request.POST.get('warmup_go_args', 'nodes 1000').strip()
+            if request.POST.get('bench_mode') == 'bench' or go_args.lower() == 'bench':
+                go_args = 'bench'
+                warmup_go_args = ''
+                fen = ''
+                moves = ''
+                options = ''
             gpu_regex = (request.POST.get('gpu_regex') or '.').strip() or '.'
             cpu_regex = (request.POST.get('cpu_regex') or '.').strip() or '.'
             per_hardware = request.POST.get('per_hardware') in ('on', '1', 'true', 'True', 'YES')

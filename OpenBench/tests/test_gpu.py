@@ -471,6 +471,38 @@ class GPUViewsTests(TestCase):
         self.client.post('/gpu/benchmarks/', {'action': 'delete', 'job_id': job.id})
         self.assertFalse(BenchJob.objects.filter(id=job.id).exists())
 
+        # Create native engine bench mode job (normalizes UCI fields)
+        bench_resp = self.client.post('/gpu/benchmarks/', {
+            'action': 'create',
+            'bench_mode': 'bench',
+            'label': 'Native Bench',
+            'engine': 'lc0',
+            'repo': 'https://github.com/LeelaChessZero/lc0',
+            'branch': 'master',
+            'sha': 'd' * 40,
+            'network': 'feedface',
+            'options': 'Threads=2',
+            'fen': '8/8/8/8/8/8/8/8 w - - 0 1',
+            'moves': 'e2e4',
+            'go_args': 'movetime 5000',
+            'warmup_go_args': 'nodes 500',
+            'gpu_regex': '.',
+            'cpu_regex': '.',
+            'per_hardware': 'on',
+        })
+        self.assertEqual(bench_resp.status_code, 302)
+        native_job = BenchJob.objects.get(label='Native Bench')
+        self.assertEqual(native_job.go_args, 'bench')
+        self.assertEqual(native_job.warmup_go_args, '')
+        self.assertEqual(native_job.fen, '')
+        self.assertEqual(native_job.moves, '')
+        self.assertEqual(native_job.options, '')
+
+        wl = get_pending_bench_workload(self.machine)
+        self.assertIsNotNone(wl)
+        self.assertEqual(wl['bench_job']['id'], native_job.id)
+        self.assertEqual(wl['bench_job']['go_args'], 'bench')
+
     def test_upstream_pages_render_with_gpu_context(self):
         legacy_info = _make_machine_info('NVIDIA RTX 4080')
         legacy_info.pop('gpu_name', None)
