@@ -257,6 +257,18 @@ class BayesEndToEndWorkflowTests(TestCase):
             resp = client.get(f'/api/bayes/{self.test_obj.id}/{q}/')
             self.assertEqual(resp.status_code, 200, f'Failed on query={q}')
 
+        summary_json = client.get(f'/api/bayes/{self.test_obj.id}/summary/').json()
+        self.assertEqual(summary_json['pairing_mode'], 'STANDARD')
+        self.assertIsNone(summary_json['mean_rho'])
+        self.assertEqual(summary_json['n_pairs_with_rho'], 0)
+
+        evals_json = client.get(f'/api/bayes/{self.test_obj.id}/evaluations/').json()
+        self.assertEqual(evals_json['pairing_mode'], 'STANDARD')
+        self.assertTrue(len(evals_json['evaluations']) >= 4)
+        for ev_item in evals_json['evaluations']:
+            self.assertIsNone(ev_item['elo_rho'])
+            self.assertIsNone(ev_item['joint_counts'])
+
         pair_resp = client.get(f'/api/bayes/{self.test_obj.id}/plots/?pair=0,1')
         self.assertEqual(pair_resp.status_code, 200)
         self.assertIn('grid', pair_resp.json())
@@ -265,6 +277,7 @@ class BayesEndToEndWorkflowTests(TestCase):
         self.assertEqual(page_resp.status_code, 200)
         self.assertContains(page_resp, 'bayes-dashboard')
         self.assertContains(page_resp, 'Copy Best Params')
+        self.assertNotContains(page_resp, 'bayes-rho-pill')
 
     def test_live_edit_bounds_and_iterations(self):
         # Complete 4 evaluations across original bounds [0.5, 4.0] x [0.0, 1.0]
@@ -508,11 +521,21 @@ class BayesPairedTests(TestCase):
         page = client.get(f'/tune/{self.paired_test.id}/')
         self.assertEqual(page.status_code, 200)
         self.assertContains(page, 'Paired 4-Game')
+        self.assertContains(page, 'bayes-rho-pill')
 
         summary_json = client.get(f'/api/bayes/{self.paired_test.id}/summary/').json()
         self.assertEqual(summary_json['pairing_mode'], 'PAIRED_4GAME')
+        self.assertIsNone(summary_json['mean_rho'])
+        self.assertEqual(summary_json['n_pairs_with_rho'], 0)
 
-        ev = BayesEvaluation.objects.create(
+        sample_matrix = [
+            [1, 0, 0, 0, 0],
+            [0, 2, 1, 0, 0],
+            [0, 1, 4, 1, 0],
+            [0, 0, 1, 3, 1],
+            [0, 0, 0, 1, 4],
+        ]
+        ev0 = BayesEvaluation.objects.create(
             bayes_run=self.paired_run,
             status=BayesEvaluation.Status.COMPLETED,
             params={'CPuct': 1.5, 'FpuValue': 0.2},
@@ -522,13 +545,100 @@ class BayesPairedTests(TestCase):
             elo_var=16.0,
             elo_cov=4.25,
             games=40,
+            joint_counts=sample_matrix,
         )
+        # Missing sibling -> elo_rho must be None, mean_rho still None
         evals_json = client.get(f'/api/bayes/{self.paired_test.id}/evaluations/').json()
         self.assertEqual(evals_json['pairing_mode'], 'PAIRED_4GAME')
-        self.assertEqual(evals_json['evaluations'][0]['id'], ev.id)
+        self.assertEqual(evals_json['evaluations'][0]['id'], ev0.id)
         self.assertEqual(evals_json['evaluations'][0]['pair_group'], 1)
         self.assertEqual(evals_json['evaluations'][0]['pair_slot'], 0)
         self.assertAlmostEqual(evals_json['evaluations'][0]['elo_cov'], 4.25, places=4)
+        self.assertIsNone(evals_json['evaluations'][0]['elo_rho'])
+        self.assertEqual(evals_json['evaluations'][0]['joint_counts'], sample_matrix)
+        summary_missing_sib = client.get(f'/api/bayes/{self.paired_test.id}/summary/').json()
+        self.assertIsNone(summary_missing_sib['mean_rho'])
+        self.assertEqual(summary_missing_sib['n_pairs_with_rho'], 0)
+
+        # Add sibling (pair 1 slot 1) -> rho1 = 4.25 / sqrt(16 * 25) = 4.25 / 20 = 0.2125 -> 0.212 or 0.213
+        ev1 = BayesEvaluation.objects.create(
+            bayes_run=self.paired_run,
+            status=BayesEvaluation.Status.COMPLETED,
+            params={'CPuct': 2.0, 'FpuValue': 0.5},
+            pair_group=1,
+            pair_slot=1,
+            elo=8.0,
+            elo_var=25.0,
+            elo_cov=4.25,
+            games=40,
+            joint_counts=[],
+        )
+        expected_rho1 = round(4.25 / math.sqrt(16.0 * 25.0), 3)
+
+        # Add pair 2 -> rho2 = 6.0 / sqrt(9 * 16) = 6.0 / 12 = 0.5
+        BayesEvaluation.objects.create(
+            bayes_run=self.paired_run,
+            status=BayesEvaluation.Status.COMPLETED,
+            params={'CPuct': 1.2, 'FpuValue': 0.1},
+            pair_group=2,
+            pair_slot=0,
+            elo=5.0,
+            elo_var=9.0,
+            elo_cov=6.0,
+            games=40,
+            joint_counts=sample_matrix,
+        )
+        BayesEvaluation.objects.create(
+            bayes_run=self.paired_run,
+            status=BayesEvaluation.Status.COMPLETED,
+            params={'CPuct': 2.4, 'FpuValue': 0.7},
+            pair_group=2,
+            pair_slot=1,
+            elo=2.0,
+            elo_var=16.0,
+            elo_cov=6.0,
+            games=40,
+            joint_counts=[],
+        )
+        expected_rho2 = round(6.0 / math.sqrt(9.0 * 16.0), 3)
+
+        # Add pair 3 with zero variance -> guarded, must yield elo_rho=None and not count in mean_rho
+        ev_zero0 = BayesEvaluation.objects.create(
+            bayes_run=self.paired_run,
+            status=BayesEvaluation.Status.COMPLETED,
+            params={'CPuct': 1.0, 'FpuValue': 0.3},
+            pair_group=3,
+            pair_slot=0,
+            elo=0.0,
+            elo_var=0.0,
+            elo_cov=1.0,
+            games=40,
+        )
+        BayesEvaluation.objects.create(
+            bayes_run=self.paired_run,
+            status=BayesEvaluation.Status.COMPLETED,
+            params={'CPuct': 3.0, 'FpuValue': 0.8},
+            pair_group=3,
+            pair_slot=1,
+            elo=0.0,
+            elo_var=10.0,
+            elo_cov=1.0,
+            games=40,
+        )
+
+        evals_by_id = {
+            e['id']: e
+            for e in client.get(f'/api/bayes/{self.paired_test.id}/evaluations/').json()['evaluations']
+        }
+        self.assertEqual(evals_by_id[ev0.id]['elo_rho'], expected_rho1)
+        self.assertEqual(evals_by_id[ev1.id]['elo_rho'], expected_rho1)
+        self.assertEqual(evals_by_id[ev0.id]['joint_counts'], sample_matrix)
+        self.assertIsNone(evals_by_id[ev1.id]['joint_counts'])
+        self.assertIsNone(evals_by_id[ev_zero0.id]['elo_rho'])
+
+        summary_full = client.get(f'/api/bayes/{self.paired_test.id}/summary/').json()
+        self.assertEqual(summary_full['n_pairs_with_rho'], 2)
+        self.assertEqual(summary_full['mean_rho'], round((expected_rho1 + expected_rho2) / 2, 3))
 
     def test_paired_dispatch_ingest_reclaim_and_watcher_refill(self):
         # Pre-seed 2 queued pairs (pair_group 1 and 2)

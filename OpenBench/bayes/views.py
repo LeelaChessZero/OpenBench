@@ -125,6 +125,32 @@ def _handle_bayes_edit(request, workload, bayes_run):
     })
 
 
+def _compute_pair_rhos(bayes_run):
+    """Return {pair_group: elo_rho} for every completed pair with valid variances."""
+    by_group = {}
+    rows = bayes_run.evaluations.filter(
+        status=BayesEvaluation.Status.COMPLETED,
+        pair_group__isnull=False,
+    ).values_list('pair_group', 'pair_slot', 'elo_var', 'elo_cov')
+    for pair_group, pair_slot, elo_var, elo_cov in rows:
+        if pair_slot in (0, 1):
+            by_group.setdefault(pair_group, {})[pair_slot] = (elo_var, elo_cov)
+
+    pair_rhos = {}
+    for pair_group, slots in by_group.items():
+        if 0 not in slots or 1 not in slots:
+            continue
+        var0, cov0 = slots[0]
+        var1, cov1 = slots[1]
+        cov = cov0 if cov0 is not None else cov1
+        if cov is None or var0 is None or var1 is None or var0 <= 0 or var1 <= 0:
+            continue
+        rho = cov / math.sqrt(var0 * var1)
+        if math.isfinite(rho):
+            pair_rhos[pair_group] = round(rho, 3)
+    return pair_rhos
+
+
 def api_bayes(request, workload_id, query):
     workload = Test.objects.select_related('bayes_run').filter(id=int(workload_id)).first()
     if not workload or workload.test_mode != 'BAYES':
@@ -153,11 +179,20 @@ def api_bayes(request, workload_id, query):
             'queued': bayes_run.evaluations.filter(status=BayesEvaluation.Status.QUEUED).count(),
             'iterations': bayes_run.iterations,
         }
+        mean_rho = None
+        n_pairs_with_rho = 0
+        if bayes_run.pairing_mode == 'PAIRED_4GAME':
+            pair_rhos = _compute_pair_rhos(bayes_run)
+            n_pairs_with_rho = len(pair_rhos)
+            if n_pairs_with_rho > 0:
+                mean_rho = round(sum(pair_rhos.values()) / n_pairs_with_rho, 3)
         return JsonResponse({
             'params': param_specs,
             'summary': bayes_run.model_summary or {},
             'counts': counts,
             'pairing_mode': bayes_run.pairing_mode,
+            'mean_rho': mean_rho,
+            'n_pairs_with_rho': n_pairs_with_rho,
         })
 
     if query == 'plots':
@@ -195,10 +230,24 @@ def api_bayes(request, workload_id, query):
         return JsonResponse(bayes_run.plot_data or {'gp_ready': False, 'params': param_specs, 'convergence': [], 'points': []})
 
     if query == 'evaluations':
+        is_paired = bayes_run.pairing_mode == 'PAIRED_4GAME'
+        pair_rhos = _compute_pair_rhos(bayes_run) if is_paired else {}
         evals = bayes_run.evaluations.select_related('machine').order_by('-id')[:500]
         rows = []
         for ev in evals:
             elo_std = math.sqrt(ev.elo_var) if ev.elo_var is not None and ev.elo_var >= 0 else None
+            joint_counts = (
+                ev.joint_counts
+                if is_paired and ev.pair_slot == 0 and ev.joint_counts
+                else None
+            )
+            elo_rho = (
+                pair_rhos.get(ev.pair_group)
+                if is_paired
+                and ev.status == BayesEvaluation.Status.COMPLETED
+                and ev.pair_group is not None
+                else None
+            )
             rows.append({
                 'id': ev.id,
                 'status': ev.status,
@@ -211,6 +260,8 @@ def api_bayes(request, workload_id, query):
                 'pair_group': ev.pair_group,
                 'pair_slot': ev.pair_slot,
                 'elo_cov': round(ev.elo_cov, 4) if ev.elo_cov is not None else None,
+                'elo_rho': elo_rho,
+                'joint_counts': joint_counts,
             })
         return JsonResponse({
             'params': [p['name'] for p in param_specs],

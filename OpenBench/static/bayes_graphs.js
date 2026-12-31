@@ -645,6 +645,20 @@
             pill.textContent = txt;
         }
 
+        const rhoPill = document.getElementById('bayes-rho-pill');
+        if (rhoPill) {
+            if (payload.pairing_mode === 'PAIRED_4GAME' && payload.mean_rho !== null && payload.mean_rho !== undefined) {
+                const rho = Number(payload.mean_rho);
+                const nPairs = payload.n_pairs_with_rho || 0;
+                const factor = (1 - rho).toFixed(2);
+                rhoPill.textContent = `mean ρ = ${rho.toFixed(2)}`;
+                rhoPill.title = `Mean paired opening correlation across ${nPairs} completed pair${nPairs === 1 ? '' : 's'}. Contrast variance reduction factor: 1 − ρ = ${factor}x.`;
+                rhoPill.style.display = '';
+            } else {
+                rhoPill.style.display = 'none';
+            }
+        }
+
         body.innerHTML = '';
         for (const p of (payload.params || [])) {
             const tr = document.createElement('tr');
@@ -747,6 +761,80 @@
             .then((txt) => navigator.clipboard.writeText(txt));
     };
 
+    const PENTA_LABELS = ['LL', 'LD', 'M', 'DW', 'WW'];
+
+    function buildJointMatrixDetailRow(ev0, ev1, colSpan) {
+        const detailTr = document.createElement('tr');
+        detailTr.className = 'bayes-jm-detail-row';
+        detailTr.style.display = 'none';
+
+        const td = document.createElement('td');
+        td.colSpan = colSpan;
+        td.className = 'bayes-jm-detail-cell';
+
+        const m = ev0.joint_counts;
+        const rowTotals = m.map((row) => row.reduce((a, b) => a + b, 0));
+        const colTotals = [0, 1, 2, 3, 4].map((c) => m.reduce((a, row) => a + (row[c] || 0), 0));
+        const grandTotal = rowTotals.reduce((a, b) => a + b, 0);
+        let maxCount = 0;
+        for (let r = 0; r < 5; r++) {
+            for (let c = 0; c < 5; c++) {
+                if (m[r][c] > maxCount) maxCount = m[r][c];
+            }
+        }
+
+        const sibId = ev1 ? `#${ev1.id}` : '—';
+        const rhoStr = ev0.elo_rho !== null && ev0.elo_rho !== undefined ? Number(ev0.elo_rho).toFixed(3) : '—';
+        const covStr = ev0.elo_cov !== null && ev0.elo_cov !== undefined ? Number(ev0.elo_cov).toFixed(2) : '—';
+
+        const wrap = document.createElement('div');
+        wrap.className = 'bayes-jm-wrap';
+
+        const caption = document.createElement('div');
+        caption.className = 'bayes-jm-caption';
+        caption.textContent = `Pair #${ev0.pair_group} · Cand A (#${ev0.id}) vs Cand B (${sibId}) · ρ = ${rhoStr} · Cov = ${covStr} Elo²`;
+        wrap.appendChild(caption);
+
+        const table = document.createElement('table');
+        table.className = 'bayes-jm-table';
+
+        let html = '<thead><tr><th class="bayes-jm-corner">A \\ B</th>';
+        for (const lbl of PENTA_LABELS) html += `<th>${lbl}</th>`;
+        html += '<th class="bayes-jm-total-hdr">Total</th></tr></thead><tbody>';
+
+        for (let r = 0; r < 5; r++) {
+            html += `<tr><th class="bayes-jm-row-hdr">${PENTA_LABELS[r]}</th>`;
+            for (let c = 0; c < 5; c++) {
+                const val = m[r][c] || 0;
+                const isDiag = r === c;
+                const classes = ['bayes-jm-cell'];
+                if (isDiag) classes.push('bayes-jm-diag');
+                if (val === 0) classes.push('bayes-jm-zero');
+                let style = '';
+                if (val > 0 && maxCount > 0) {
+                    const ratio = val / maxCount;
+                    style = isDiag
+                        ? `background: rgba(77, 163, 255, ${(0.12 + 0.36 * ratio).toFixed(3)});`
+                        : `background: rgba(255, 255, 255, ${(0.04 + 0.16 * ratio).toFixed(3)});`;
+                }
+                html += `<td class="${classes.join(' ')}" style="${style}">${val}</td>`;
+            }
+            html += `<td class="bayes-jm-total">${rowTotals[r]}</td></tr>`;
+        }
+
+        html += '<tr class="bayes-jm-footer"><th class="bayes-jm-total-hdr">Total</th>';
+        for (let c = 0; c < 5; c++) {
+            html += `<td class="bayes-jm-total">${colTotals[c]}</td>`;
+        }
+        html += `<td class="bayes-jm-grand">${grandTotal}</td></tr></tbody>`;
+        table.innerHTML = html;
+
+        wrap.appendChild(table);
+        td.appendChild(wrap);
+        detailTr.appendChild(td);
+        return detailTr;
+    }
+
     window.fetch_bayes_evaluations = function (workloadId) {
         const wrap = document.getElementById('bayes-evals-wrap');
         const head = document.getElementById('bayes-evals-head');
@@ -758,20 +846,73 @@
             .then((r) => r.json())
             .then((res) => {
                 const pNames = res.params || [];
-                head.innerHTML = '<tr class="table-header"><th>#</th><th>Status</th><th>Games</th><th>Hexa (LL,LD,DD,WL,DW,WW)</th><th>Elo ± 95%</th>' +
-                    pNames.map((n) => `<th>${n}</th>`).join('') + '</tr>';
+                const isPaired = res.pairing_mode === 'PAIRED_4GAME';
+                const evals = res.evaluations || [];
+
+                if (isPaired) {
+                    head.innerHTML = '<tr class="table-header"><th>#</th><th>Pair / ρ</th><th>Status</th><th>Games</th><th>Hexa (LL,LD,DD,WL,DW,WW)</th><th>Elo ± 95%</th>' +
+                        pNames.map((n) => `<th>${n}</th>`).join('') + '</tr>';
+                } else {
+                    head.innerHTML = '<tr class="table-header"><th>#</th><th>Status</th><th>Games</th><th>Hexa (LL,LD,DD,WL,DW,WW)</th><th>Elo ± 95%</th>' +
+                        pNames.map((n) => `<th>${n}</th>`).join('') + '</tr>';
+                }
+
+                // Map pair_group -> {0: ev0, 1: ev1} for paired captions
+                const pairSiblings = {};
+                if (isPaired) {
+                    for (const ev of evals) {
+                        if (ev.pair_group !== null && ev.pair_group !== undefined && (ev.pair_slot === 0 || ev.pair_slot === 1)) {
+                            if (!pairSiblings[ev.pair_group]) pairSiblings[ev.pair_group] = {};
+                            pairSiblings[ev.pair_group][ev.pair_slot] = ev;
+                        }
+                    }
+                }
+
                 body.innerHTML = '';
-                for (const ev of (res.evaluations || [])) {
+                const totalCols = (isPaired ? 6 : 5) + pNames.length;
+                for (const ev of evals) {
                     const tr = document.createElement('tr');
                     const eloStr = ev.elo !== null ? `${fmtElo(ev.elo)} ± ${ev.ci95}` : '—';
+                    let pairCellHtml = '';
+                    let hasMatrix = false;
+                    if (isPaired) {
+                        const slotLbl = ev.pair_slot === 0 ? 'A' : (ev.pair_slot === 1 ? 'B' : '?');
+                        const pairTag = ev.pair_group !== null && ev.pair_group !== undefined
+                            ? `<span class="bayes-pair-tag">P${ev.pair_group}·${slotLbl}</span>`
+                            : '—';
+                        const rhoTag = ev.elo_rho !== null && ev.elo_rho !== undefined
+                            ? ` <span class="bayes-rho-tag">ρ = ${Number(ev.elo_rho).toFixed(2)}</span>`
+                            : '';
+                        hasMatrix = ev.pair_slot === 0 && Array.isArray(ev.joint_counts) && ev.joint_counts.length === 5;
+                        const btnHtml = hasMatrix
+                            ? ' <button type="button" class="bayes-matrix-toggle">5×5</button>'
+                            : '';
+                        pairCellHtml = `<td class="bayes-pair-cell">${pairTag}${rhoTag}${btnHtml}</td>`;
+                    }
+
                     tr.innerHTML =
                         `<td>${ev.id}</td>` +
+                        pairCellHtml +
                         `<td>${ev.status}</td>` +
                         `<td>${ev.games}</td>` +
                         `<td>(${ev.hexa.join(', ')})</td>` +
                         `<td>${eloStr}</td>` +
                         pNames.map((n) => `<td>${ev.params[n] !== undefined ? ev.params[n] : ''}</td>`).join('');
                     body.appendChild(tr);
+
+                    if (hasMatrix) {
+                        const sib = (pairSiblings[ev.pair_group] || {})[1] || null;
+                        const detailTr = buildJointMatrixDetailRow(ev, sib, totalCols);
+                        body.appendChild(detailTr);
+                        const btn = tr.querySelector('.bayes-matrix-toggle');
+                        if (btn) {
+                            btn.addEventListener('click', () => {
+                                const open = detailTr.style.display === 'none';
+                                detailTr.style.display = open ? '' : 'none';
+                                btn.classList.toggle('active', open);
+                            });
+                        }
+                    }
                 }
             });
     };
