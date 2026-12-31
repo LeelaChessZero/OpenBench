@@ -1,22 +1,3 @@
-function toggle_tune_mode() {
-    var modeEl = document.getElementById('tune_mode');
-    if (!modeEl) return;
-    var isBayes = modeEl.value === 'BAYES';
-
-    var spsaLeft = document.getElementById('spsa-left-section');
-    var spsaRight = document.getElementById('spsa-right-section');
-    var bayesLeft = document.getElementById('bayes-left-section');
-    var bayesRight = document.getElementById('bayes-right-section');
-
-    if (spsaLeft) spsaLeft.style.display = isBayes ? 'none' : '';
-    if (spsaRight) spsaRight.style.display = isBayes ? 'none' : '';
-    if (bayesLeft) bayesLeft.style.display = isBayes ? '' : 'none';
-    if (bayesRight) bayesRight.style.display = isBayes ? '' : 'none';
-
-    var submitBtn = document.querySelector('input[type="submit"][name="submit"]');
-    if (submitBtn) submitBtn.value = isBayes ? 'Create Bayesian Tune' : 'Create SPSA Tune';
-}
-
 function toggle_bayes_custom_base() {
     var cb = document.getElementById('bayes_custom_base');
     var fields = document.getElementById('bayes-base-fields');
