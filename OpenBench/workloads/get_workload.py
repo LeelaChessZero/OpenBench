@@ -314,6 +314,10 @@ def workload_to_dictionary(test, result, machine):
         from OpenBench.bayes.workloads import assign_bayes_workload
         assign_bayes_workload(test, machine, workload)
 
+    if test.test_mode == 'GAUNTLET':
+        from OpenBench.gauntlet.workloads import assign_gauntlet_workload
+        assign_gauntlet_workload(test, machine, workload)
+
     with transaction.atomic():
 
         test = Test.objects.select_for_update().get(id=test.id)
@@ -371,7 +375,7 @@ def game_distribution(test, machine):
 
     # SPSA is treated specially, if we are distributing many parameter sets at once
     is_multiple_spsa = test.test_mode == 'SPSA' and test.spsa_run.distribution_type == 'MULTIPLE'
-    runner_count = 1 if test.test_mode == 'BAYES' else (spsa_count if is_multiple_spsa else worker_sockets)
+    runner_count = 1 if test.test_mode in ('BAYES', 'GAUNTLET') else (spsa_count if is_multiple_spsa else worker_sockets)
     return {
         'runner-count'      : runner_count,
         'concurrency-per'   : 1,

@@ -295,7 +295,7 @@ class Test(Model):
         return (self.games, self.wins, self.losses, self.draws)
 
     def workload_type_str(self):
-        return {'SPSA' : 'tune', 'BAYES' : 'tune', 'DATAGEN' : 'datagen'}.get(self.test_mode, 'test')
+        return {'SPSA' : 'tune', 'BAYES' : 'tune', 'DATAGEN' : 'datagen', 'GAUNTLET' : 'gauntlet'}.get(self.test_mode, 'test')
 
 class LogEvent(Model):
 
@@ -555,3 +555,72 @@ class BenchResult(Model):
 
     def __str__(self):
         return '%s @ %s: %d nps' % (self.job.label, self.gpu_name, self.nps)
+
+
+class GauntletRun(Model):
+
+    class StoppingMode(TextChoices):
+        SPRT  = 'SPRT' , 'SPRT'
+        FIXED = 'FIXED', 'FIXED'
+
+    test          = OneToOneField(Test, on_delete=CASCADE, related_name='gauntlet_run')
+    stopping_mode = CharField(max_length=16, choices=StoppingMode.choices, default=StoppingMode.SPRT)
+    elo0          = FloatField(default=0.0)
+    elo1          = FloatField(default=5.0)
+    alpha         = FloatField(default=0.05)
+    beta          = FloatField(default=0.05)
+    max_pairs     = IntegerField(default=1000)
+
+    def __str__(self):
+        return 'Gauntlet #%d (%s)' % (self.test_id, self.stopping_mode)
+
+
+class GauntletEntry(Model):
+
+    class Status(TextChoices):
+        ACTIVE   = 'ACTIVE'  , 'ACTIVE'
+        PASSED   = 'PASSED'  , 'PASSED'
+        FAILED   = 'FAILED'  , 'FAILED'
+        FINISHED = 'FINISHED', 'FINISHED'
+
+    gauntlet_run = ForeignKey(GauntletRun, on_delete=CASCADE, related_name='entries')
+    index        = IntegerField()
+    name         = CharField(max_length=128)
+    is_baseline  = BooleanField(default=False)
+
+    engine       = ForeignKey(Engine, on_delete=PROTECT, related_name='gauntlet_entries')
+    engine_name  = CharField(max_length=64)
+    repo         = CharField(max_length=1024)
+    network      = CharField(max_length=256, blank=True, default='')
+    netname      = CharField(max_length=256, blank=True, default='')
+    options      = CharField(max_length=256, blank=True, default='')
+    time_control = CharField(max_length=32)
+
+    status       = CharField(max_length=16, choices=Status.choices, default=Status.ACTIVE)
+
+    games        = IntegerField(default=0)
+    losses       = IntegerField(default=0)
+    draws        = IntegerField(default=0)
+    wins         = IntegerField(default=0)
+
+    LL           = IntegerField(default=0)
+    LD           = IntegerField(default=0)
+    DD           = IntegerField(default=0)
+    WL           = IntegerField(default=0)
+    DW           = IntegerField(default=0)
+    WW           = IntegerField(default=0)
+
+    joint_counts = JSONField(default=list, blank=True)
+    llr          = FloatField(default=0.0)
+
+    class Meta:
+        ordering = ['index']
+
+    def __str__(self):
+        return '[%d] %s (%s)' % (self.index, self.name, self.status)
+
+    def as_penta(self):
+        return (self.LL, self.LD, self.DD + self.WL, self.DW, self.WW)
+
+    def pairs(self):
+        return self.LL + self.LD + self.DD + self.WL + self.DW + self.WW
