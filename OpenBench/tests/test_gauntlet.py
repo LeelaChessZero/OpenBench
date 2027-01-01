@@ -1,7 +1,4 @@
 import json
-import math
-import sys
-import types
 from unittest.mock import patch
 
 from django.contrib.auth.models import User
@@ -33,103 +30,7 @@ from OpenBench.templatetags.mytags import (
 from OpenBench.workloads.get_workload import workload_to_dictionary
 
 
-def _ensure_gauntlet_stats_module():
-    """Use real OpenBench.gauntlet.stats if merged, else install a faithful stub."""
-    try:
-        import OpenBench.gauntlet.stats as real_stats
-        return real_stats, False
-    except ImportError:
-        pass
-
-    stub = types.ModuleType('OpenBench.gauntlet.stats')
-
-    def empty_joint_5x5():
-        return [[0] * 5 for _ in range(5)]
-
-    def add_joint_5x5(a, b):
-        if not a:
-            a = empty_joint_5x5()
-        return [[int(a[r][c]) + int(b[r][c]) for c in range(5)] for r in range(5)]
-
-    def sprt_bounds(alpha, beta):
-        return (math.log(beta / (1.0 - alpha)), math.log((1.0 - beta) / alpha))
-
-    def paired_diff_elo_stats(joint_5x5):
-        if not joint_5x5:
-            joint_5x5 = empty_joint_5x5()
-        scores = [0.0, 0.25, 0.5, 0.75, 1.0]
-        pairs = sum(sum(row) for row in joint_5x5)
-        diff_9 = [0] * 9
-        for r in range(5):
-            for c in range(5):
-                diff_9[r - c + 4] += int(joint_5x5[r][c])
-        if pairs == 0:
-            return {
-                'pairs': 0,
-                'delta_elo': 0.0,
-                'delta_ci95': 0.0,
-                'cand_elo': 0.0,
-                'base_elo': 0.0,
-                'rho': 0.0,
-                'diff_9': diff_9,
-            }
-        mean_c = sum(scores[r] * sum(joint_5x5[r]) for r in range(5)) / pairs
-        mean_b = sum(scores[c] * sum(joint_5x5[r][c] for r in range(5)) for c in range(5)) / pairs
-        mean_d = mean_c - mean_b
-        var_c = sum(((scores[r] - mean_c) ** 2) * sum(joint_5x5[r]) for r in range(5)) / pairs
-        var_b = sum(((scores[c] - mean_b) ** 2) * sum(joint_5x5[r][c] for r in range(5)) for c in range(5)) / pairs
-        cov = sum(
-            (scores[r] - mean_c) * (scores[c] - mean_b) * joint_5x5[r][c]
-            for r in range(5)
-            for c in range(5)
-        ) / pairs
-        rho = cov / math.sqrt(var_c * var_b) if (var_c > 0 and var_b > 0) else 0.0
-        var_d = max(var_c + var_b - 2.0 * cov, 1e-9)
-        se_d = math.sqrt(var_d / pairs)
-        # Approximate logistic slope at 0.5: 400 / (ln(10) * 0.25) ~= 694.87
-        scale = 400.0 / (math.log(10.0) * 0.25)
-        return {
-            'pairs': pairs,
-            'delta_elo': mean_d * scale,
-            'delta_ci95': 1.96 * se_d * scale,
-            'cand_elo': (mean_c - 0.5) * scale,
-            'base_elo': (mean_b - 0.5) * scale,
-            'rho': rho,
-            'diff_9': diff_9,
-        }
-
-    def paired_gauntlet_llr(joint_5x5, elo0, elo1):
-        st = paired_diff_elo_stats(joint_5x5)
-        pairs = st['pairs']
-        if pairs < 2:
-            return 0.0
-        delta = st['delta_elo']
-        se = max(st['delta_ci95'] / 1.96, 1e-3)
-        var = se * se
-        return 0.5 * (((delta - elo0) ** 2 - (delta - elo1) ** 2) / var)
-
-    stub.empty_joint_5x5 = empty_joint_5x5
-    stub.add_joint_5x5 = add_joint_5x5
-    stub.sprt_bounds = sprt_bounds
-    stub.paired_diff_elo_stats = paired_diff_elo_stats
-    stub.paired_gauntlet_llr = paired_gauntlet_llr
-
-    sys.modules['OpenBench.gauntlet.stats'] = stub
-    return stub, True
-
-
 class GauntletServerUITests(TestCase):
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls._stats_mod, cls._installed_stub = _ensure_gauntlet_stats_module()
-
-    @classmethod
-    def tearDownClass(cls):
-        if cls._installed_stub:
-            sys.modules.pop('OpenBench.gauntlet.stats', None)
-        super().tearDownClass()
 
     def setUp(self):
         self.user = User.objects.create_user(username='tester', password='secret')
@@ -412,17 +313,17 @@ class GauntletServerUITests(TestCase):
     def test_record_gauntlet_result_early_elimination_and_completion(self):
         test, run, e_base, e_a1, e_a2 = self._create_sample_gauntlet(stopping_mode='SPRT')
 
-        # Strong positive joint matrix for A1 (rows > cols -> A1 beats B strongly)
+        # Strong positive joint matrix for A1 (500 pairs; rows > cols -> A1 beats B strongly)
         joint_strong = [[0] * 5 for _ in range(5)]
-        joint_strong[4][2] = 40  # A1=WW, B=DD
-        joint_strong[3][2] = 20  # A1=DW, B=DD
-        joint_strong[2][2] = 10  # A1=DD, B=DD
+        joint_strong[4][2] = 300  # A1=WW, B=DD
+        joint_strong[3][2] = 150  # A1=DW, B=DD
+        joint_strong[2][2] = 50   # A1=DD, B=DD
 
-        # Strong negative joint matrix for A2 (rows < cols -> A2 loses to B strongly)
+        # Strong negative joint matrix for A2 (500 pairs; rows < cols -> A2 loses to B strongly)
         joint_weak = [[0] * 5 for _ in range(5)]
-        joint_weak[0][2] = 40  # A2=LL, B=DD
-        joint_weak[1][2] = 20  # A2=LD, B=DD
-        joint_weak[2][2] = 10  # A2=DD, B=DD
+        joint_weak[0][2] = 300  # A2=LL, B=DD
+        joint_weak[1][2] = 150  # A2=LD, B=DD
+        joint_weak[2][2] = 50   # A2=DD, B=DD
 
         # First batch: eliminate A2 (FAILED), keep A1 slightly positive (ACTIVE)
         joint_mild = [[0] * 5 for _ in range(5)]
@@ -432,8 +333,8 @@ class GauntletServerUITests(TestCase):
         batch1 = {
             'baseline': {
                 'id': e_base.id,
-                'trinomial': [0, 140, 0],
-                'pentanomial': [0, 0, 70, 0, 0],
+                'trinomial': [0, 1000, 0],
+                'pentanomial': [0, 0, 500, 0, 0],
             },
             'candidates': [
                 {
@@ -444,8 +345,8 @@ class GauntletServerUITests(TestCase):
                 },
                 {
                     'id': e_a2.id,
-                    'trinomial': [100, 40, 0],
-                    'pentanomial': [40, 20, 10, 0, 0],
+                    'trinomial': [750, 250, 0],
+                    'pentanomial': [300, 150, 50, 0, 0],
                     'joint_5x5': joint_weak,
                 },
             ],
@@ -456,8 +357,8 @@ class GauntletServerUITests(TestCase):
         e_a1.refresh_from_db()
         e_a2.refresh_from_db()
 
-        self.assertEqual(e_base.games, 140)
-        self.assertEqual(e_base.DD, 70)
+        self.assertEqual(e_base.games, 1000)
+        self.assertEqual(e_base.DD, 500)
         self.assertEqual(e_a2.status, GauntletEntry.Status.FAILED)
         self.assertEqual(e_a1.status, GauntletEntry.Status.ACTIVE)
         self.assertFalse(test.finished)
@@ -466,14 +367,14 @@ class GauntletServerUITests(TestCase):
         batch2 = {
             'baseline': {
                 'id': e_base.id,
-                'trinomial': [0, 140, 0],
-                'pentanomial': [0, 0, 70, 0, 0],
+                'trinomial': [0, 1000, 0],
+                'pentanomial': [0, 0, 500, 0, 0],
             },
             'candidates': [
                 {
                     'id': e_a1.id,
-                    'trinomial': [0, 40, 100],
-                    'pentanomial': [0, 0, 10, 20, 40],
+                    'trinomial': [0, 250, 750],
+                    'pentanomial': [0, 0, 50, 150, 300],
                     'joint_5x5': joint_strong,
                 },
             ],
@@ -580,15 +481,15 @@ class GauntletServerUITests(TestCase):
         result = Result.objects.create(test=test, machine=self.machine)
 
         joint_weak = [[0] * 5 for _ in range(5)]
-        joint_weak[0][2] = 40
-        joint_weak[1][2] = 20
-        joint_weak[2][2] = 10
+        joint_weak[0][2] = 300
+        joint_weak[1][2] = 150
+        joint_weak[2][2] = 50
 
         gauntlet_payload = {
-            'baseline': {'id': e_base.id, 'trinomial': [0, 140, 0], 'pentanomial': [0, 0, 70, 0, 0]},
+            'baseline': {'id': e_base.id, 'trinomial': [0, 1000, 0], 'pentanomial': [0, 0, 500, 0, 0]},
             'candidates': [
-                {'id': e_a1.id, 'trinomial': [100, 40, 0], 'pentanomial': [40, 20, 10, 0, 0], 'joint_5x5': joint_weak},
-                {'id': e_a2.id, 'trinomial': [100, 40, 0], 'pentanomial': [40, 20, 10, 0, 0], 'joint_5x5': joint_weak},
+                {'id': e_a1.id, 'trinomial': [750, 250, 0], 'pentanomial': [300, 150, 50, 0, 0], 'joint_5x5': joint_weak},
+                {'id': e_a2.id, 'trinomial': [750, 250, 0], 'pentanomial': [300, 150, 50, 0, 0], 'joint_5x5': joint_weak},
             ],
         }
 
@@ -600,8 +501,8 @@ class GauntletServerUITests(TestCase):
             'machine_id': str(self.machine.id),
             'result_id': str(result.id),
             'test_id': str(test.id),
-            'trinomial': '200 220 0',
-            'pentanomial': '80 40 90 0 0',
+            'trinomial': '1500 1500 0',
+            'pentanomial': '600 300 600 0 0',
             'gauntlet_results': json.dumps(gauntlet_payload),
         })
 
@@ -618,5 +519,5 @@ class GauntletServerUITests(TestCase):
         self.assertEqual(e_base.status, GauntletEntry.Status.FINISHED)
         self.assertEqual(e_a1.status, GauntletEntry.Status.FAILED)
         self.assertEqual(e_a2.status, GauntletEntry.Status.FAILED)
-        self.assertEqual(test.games, 420)
+        self.assertEqual(test.games, 3000)
 

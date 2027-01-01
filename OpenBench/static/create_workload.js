@@ -374,6 +374,7 @@ function add_grid_button(grid, text, onclick, style) {
 function render_presets() {
 
     const grid       = document.getElementById('test-mode-buttons');
+    if (!grid) return;
     const can_global = !!engines[get_dev_engine()].can_edit_global;
     const presets    = get_presets();
 
@@ -416,6 +417,7 @@ function render_preset_controls(can_global) {
 
     // Under the grid: a toggle for Personal/Global, then Edit, or Cancel and Done
     const controls = document.getElementById('preset-edit-controls');
+    if (!controls) return;
     const is_global = (preset_scope == 'global');
 
     function add(text, onclick, ...classes) {
