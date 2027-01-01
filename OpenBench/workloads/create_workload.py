@@ -52,9 +52,12 @@ from OpenBench.workloads.verify_workload import verify_workload, determine_info
 def new_bayes_workload(request):
     return create_workload(request, 'BAYES')
 
+def new_gauntlet_workload(request):
+    return create_workload(request, 'GAUNTLET')
+
 def create_workload(request, workload_type):
 
-    assert workload_type in [ 'TEST', 'TUNE', 'BAYES', 'DATAGEN' ]
+    assert workload_type in [ 'TEST', 'TUNE', 'BAYES', 'DATAGEN', 'GAUNTLET' ]
 
     if not request.user.is_authenticated:
         return OpenBench.views.redirect(request, '/login/', error='Only enabled users can create tests')
@@ -114,6 +117,12 @@ def create_workload(request, workload_type):
             data['submit_text']     = 'Create Datagen'
             data['submit_endpoint'] = '/datagen/new/'
 
+        if workload_type == 'GAUNTLET':
+            data['workload']        = workload_type
+            data['submit_text']     = 'Create Gauntlet'
+            data['submit_endpoint'] = '/gauntlet/new/'
+            return OpenBench.views.render(request, 'create_gauntlet.html', data)
+
         return OpenBench.views.render(request, 'create_workload.html', data)
 
     if workload_type == 'TEST':
@@ -129,8 +138,12 @@ def create_workload(request, workload_type):
     elif workload_type == 'DATAGEN':
         workload, errors = create_new_datagen(request)
 
+    elif workload_type == 'GAUNTLET':
+        from OpenBench.gauntlet.workloads import create_gauntlet
+        workload, errors = create_gauntlet(request)
+
     if errors != [] and errors != None:
-        paths = { 'TEST' : '/test/new/', 'TUNE' : '/tune/new/', 'BAYES' : '/bayes/new/', 'DATAGEN' : '/datagen/new/' }
+        paths = { 'TEST' : '/test/new/', 'TUNE' : '/tune/new/', 'BAYES' : '/bayes/new/', 'DATAGEN' : '/datagen/new/', 'GAUNTLET' : '/gauntlet/new/' }
         return OpenBench.views.redirect(request, paths[workload_type], error='\n'.join(errors))
 
     if warning := branch_is_out_of_date(workload):

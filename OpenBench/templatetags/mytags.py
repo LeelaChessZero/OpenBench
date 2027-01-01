@@ -105,6 +105,23 @@ def shortStatBlock(test):
         elo_line = 'Elo: %0.2f +- %0.2f (95%%) [N=%d]' % (elo, max(upper - elo, elo - lower), test.max_games)
         statlines = [elo_line, tri_line, penta_line] if test.use_penta else [elo_line, tri_line]
 
+    elif test.test_mode == 'GAUNTLET':
+        run = test.gauntlet_run
+        cands = list(run.entries.filter(is_baseline=False))
+        total  = len(cands)
+        active = sum(1 for c in cands if c.status == 'ACTIVE')
+        passed = sum(1 for c in cands if c.status == 'PASSED')
+        failed = sum(1 for c in cands if c.status == 'FAILED')
+        mode_line = (
+            'SPRT [%.2f, %.2f]' % (run.elo0, run.elo1)
+            if run.stopping_mode == 'SPRT'
+            else 'Fixed %d pairs' % (run.max_pairs)
+        )
+        statlines = [
+            'Gauntlet: %d cands (%d active, %d pass, %d fail)' % (total, active, passed, failed),
+            '%s | %d Total Games' % (mode_line, test.games),
+        ]
+
     elif test.test_mode == 'DATAGEN':
         status_line = 'Generated %d/%d Games' % (test.games, test.max_games)
         lower, elo, upper = OpenBench.stats.Elo(test.results())
@@ -227,6 +244,27 @@ def shortStatBlockHTML(test):
             _sb('sb-value', '%d' % (test.games)) + _sb('sb-dim', '/')
           + _sb('sb-value', '%d' % (2 * bayes_run.iterations * test.workload_size))
           + _sb('sb-label', ' Games Played'),
+        ]
+        return mark_safe('\n'.join(lines))
+
+    if test.test_mode == 'GAUNTLET':
+        run = test.gauntlet_run
+        cands = list(run.entries.filter(is_baseline=False))
+        total  = len(cands)
+        active = sum(1 for c in cands if c.status == 'ACTIVE')
+        passed = sum(1 for c in cands if c.status == 'PASSED')
+        failed = sum(1 for c in cands if c.status == 'FAILED')
+        mode_html = (
+            _sb('sb-value', 'SPRT') + _sb('sb-dim', ' [%.2f, %.2f]' % (run.elo0, run.elo1))
+            if run.stopping_mode == 'SPRT'
+            else _sb('sb-value', 'FIXED') + _sb('sb-dim', ' (%d pairs)' % (run.max_pairs))
+        )
+        lines = [
+            _sb('sb-label', 'Gauntlet: ') + _sb('sb-value', '%d' % total) + _sb('sb-label', ' cands (')
+            + _sb('sb-value', '%d' % active) + _sb('sb-label', ' active, ')
+            + _sb('sb-value', '%d' % passed) + _sb('sb-label', ' pass, ')
+            + _sb('sb-value', '%d' % failed) + _sb('sb-label', ' fail)'),
+            mode_html + _sb('sb-dim', '  |  ') + _sb('sb-value', '%d' % test.games) + _sb('sb-label', ' Total Games'),
         ]
         return mark_safe('\n'.join(lines))
 
@@ -383,8 +421,8 @@ def workload_url(workload):
     if type(workload) == int:
         workload = OpenBench.models.Test.objects.get(id=workload)
 
-    # Differentiate between Tunes, Datagen, and regular Tests
-    mapping = { 'SPSA' : 'tune', 'BAYES' : 'tune', 'DATAGEN' : 'datagen' }
+    # Differentiate between Tunes, Datagen, Gauntlet, and regular Tests
+    mapping = { 'SPSA' : 'tune', 'BAYES' : 'tune', 'DATAGEN' : 'datagen', 'GAUNTLET' : 'gauntlet' }
     return '/%s/%d/' % (mapping.get(workload.test_mode, 'test'), workload.id)
 
 def workload_pretty_name(workload):

@@ -1,0 +1,275 @@
+<style>
+    .gauntlet-card {
+        background: var(--color2);
+        border: 1px solid var(--color3);
+        border-radius: 6px;
+        padding: 0.9rem 1rem;
+    }
+    .gauntlet-card-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        margin-bottom: 0.75rem;
+    }
+    .gauntlet-title {
+        font-size: 1.05rem;
+        font-weight: 600;
+        color: var(--color-font1);
+    }
+    .gauntlet-pill {
+        display: inline-block;
+        padding: 0.15rem 0.55rem;
+        border-radius: 10px;
+        font-size: 0.75rem;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+        background: var(--color3);
+        color: var(--color-font1);
+    }
+    .gauntlet-status-ACTIVE   { background: #2b4c7e; color: #dbeafe; }
+    .gauntlet-status-PASSED   { background: #1e6036; color: #dcfce7; }
+    .gauntlet-status-FAILED   { background: #7f1d1d; color: #fee2e2; }
+    .gauntlet-status-FINISHED { background: #4b5563; color: #f3f4f6; }
+
+    .gauntlet-baseline-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1.25rem;
+        align-items: center;
+        padding: 0.55rem 0.75rem;
+        margin-bottom: 0.75rem;
+        border-radius: 4px;
+        background: var(--color1);
+        border: 1px solid var(--color3);
+        font-size: 0.9rem;
+    }
+    .gauntlet-baseline-bar .gb-label {
+        color: var(--color-font2);
+        font-size: 0.8rem;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+    }
+    .gauntlet-baseline-bar .gb-val {
+        font-weight: 600;
+        color: var(--color-font1);
+    }
+    .gauntlet-matrix-row td {
+        background: var(--color1) !important;
+        padding: 0.75rem 1rem !important;
+    }
+    .gauntlet-matrix-table {
+        border-collapse: collapse;
+        margin: 0.25rem 0;
+        font-family: 'Courier Prime', monospace;
+        font-size: 0.82rem;
+    }
+    .gauntlet-matrix-table th,
+    .gauntlet-matrix-table td {
+        border: 1px solid var(--color3);
+        padding: 0.25rem 0.55rem;
+        text-align: right;
+    }
+    .gauntlet-matrix-table th {
+        background: var(--color2);
+        color: var(--color-font2);
+        text-align: center;
+    }
+    .gauntlet-matrix-table td.diag-cell {
+        outline: 1px solid rgba(255, 255, 255, 0.28);
+    }
+    .gauntlet-delta-pos { color: #4ade80; font-weight: 600; }
+    .gauntlet-delta-neg { color: #f87171; font-weight: 600; }
+    .gauntlet-btn-sm {
+        padding: 0.18rem 0.5rem !important;
+        font-size: 0.78rem !important;
+    }
+</style>
+
+<script>
+    function toggle_gauntlet_matrix(entry_id) {
+        const row = document.getElementById('gauntlet-matrix-' + entry_id);
+        if (!row) return;
+        row.style.display = (row.style.display === 'none' || !row.style.display) ? 'table-row' : 'none';
+    }
+</script>
+
+<div id="gauntlet-standings" class="w-100 mt-3" style="float:left;">
+    <div class="gauntlet-card">
+        <div class="gauntlet-card-header">
+            <span class="gauntlet-title">
+                Multi-Candidate Paired Gauntlet Standings
+                <span class="gauntlet-pill" style="margin-left: 8px;">
+                    {% if gauntlet_standings.is_sprt %}
+                        SPRT [{{ gauntlet_standings.run.elo0|floatformat:2 }}, {{ gauntlet_standings.run.elo1|floatformat:2 }}]
+                    {% else %}
+                        FIXED ({{ gauntlet_standings.run.max_pairs }} pairs)
+                    {% endif %}
+                </span>
+            </span>
+            {% if gauntlet_standings.is_sprt %}
+                <span class="gauntlet-pill">
+                    LLR Bounds: ({{ gauntlet_standings.lower_llr|floatformat:2 }}, {{ gauntlet_standings.upper_llr|floatformat:2 }})
+                </span>
+            {% endif %}
+        </div>
+
+        {% if gauntlet_standings.baseline %}
+            {% with base=gauntlet_standings.baseline %}
+            <div class="gauntlet-baseline-bar">
+                <div>
+                    <span class="gb-label">Baseline (B)</span><br>
+                    <span class="gb-val">{{ base.entry.name }}</span>
+                    {% if base.entry.netname %}<span style="color:var(--color-font2);"> ({{ base.entry.netname }})</span>{% endif %}
+                </div>
+                <div>
+                    <span class="gb-label">Status</span><br>
+                    <span class="gauntlet-pill gauntlet-status-{{ base.entry.status }}">{{ base.entry.status }}</span>
+                </div>
+                <div>
+                    <span class="gb-label">Games vs Opponent (C)</span><br>
+                    <span class="gb-val">{{ base.entry.games }}</span>
+                    <span style="color:var(--color-font2);">({{ base.pairs }} pairs)</span>
+                </div>
+                <div>
+                    <span class="gb-label">W / D / L</span><br>
+                    <span class="gb-val">{{ base.entry.wins }} / {{ base.entry.draws }} / {{ base.entry.losses }}</span>
+                </div>
+                <div>
+                    <span class="gb-label">Elo vs Opponent (C)</span><br>
+                    <span class="gb-val">
+                        {% if base.elo is not None %}
+                            {{ base.elo|floatformat:2 }} &plusmn; {{ base.elo_err|floatformat:2 }}
+                        {% else %}
+                            N/A
+                        {% endif %}
+                    </span>
+                </div>
+            </div>
+            {% endwith %}
+        {% endif %}
+
+        <div style="overflow-x: auto;">
+            <table class="stripes wrappable">
+                <thead>
+                    <tr class="table-header">
+                        <th>#</th>
+                        <th>Candidate</th>
+                        <th>Status</th>
+                        <th>Games (Pairs)</th>
+                        <th>Elo vs C</th>
+                        <th>Paired &Delta;Elo vs B (&plusmn;95% CI)</th>
+                        <th>&rho;</th>
+                        {% if gauntlet_standings.is_sprt %}
+                            <th>LLR</th>
+                        {% endif %}
+                        <th>5&times;5</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for row in gauntlet_standings.candidates %}
+                        <tr>
+                            <td>A{{ row.entry.index }}</td>
+                            <td>
+                                <strong>{{ row.entry.name }}</strong>
+                                {% if row.entry.netname %}
+                                    <div style="font-size:0.78rem; color:var(--color-font2);">{{ row.entry.netname }}</div>
+                                {% endif %}
+                                {% if row.entry.options %}
+                                    <div class="engine-options" style="font-size:0.75rem; color:var(--color-font2);">{{ row.entry.options }}</div>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="gauntlet-pill gauntlet-status-{{ row.entry.status }}">{{ row.entry.status }}</span>
+                            </td>
+                            <td>
+                                {{ row.entry.games }}
+                                <span style="color:var(--color-font2);">({{ row.pairs }})</span>
+                            </td>
+                            <td>
+                                {% if row.elo is not None %}
+                                    {{ row.elo|floatformat:2 }}{% if row.elo_err is not None %} &plusmn; {{ row.elo_err|floatformat:2 }}{% endif %}
+                                {% else %}
+                                    N/A
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if row.delta_elo is not None and row.pairs > 0 %}
+                                    <span class="{% if row.delta_elo > 0 %}gauntlet-delta-pos{% elif row.delta_elo < 0 %}gauntlet-delta-neg{% endif %}">
+                                        {% if row.delta_elo >= 0 %}+{% endif %}{{ row.delta_elo|floatformat:2 }}
+                                    </span>
+                                    &plusmn; {{ row.delta_ci95|floatformat:2 }}
+                                {% else %}
+                                    N/A
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if row.rho is not None and row.pairs > 0 %}
+                                    {{ row.rho|floatformat:3 }}
+                                {% else %}
+                                    N/A
+                                {% endif %}
+                            </td>
+                            {% if gauntlet_standings.is_sprt %}
+                                <td>
+                                    <strong>{{ row.llr|floatformat:2 }}</strong>
+                                    <span style="font-size:0.78rem; color:var(--color-font2);">
+                                        ({{ gauntlet_standings.lower_llr|floatformat:2 }}, {{ gauntlet_standings.upper_llr|floatformat:2 }})
+                                    </span>
+                                </td>
+                            {% endif %}
+                            <td>
+                                <button type="button" class="anchorbutton btn-blue gauntlet-btn-sm" onclick="toggle_gauntlet_matrix({{ row.entry.id }})">5&times;5</button>
+                            </td>
+                        </tr>
+                        <tr id="gauntlet-matrix-{{ row.entry.id }}" class="gauntlet-matrix-row" style="display:none;">
+                            <td colspan="{% if gauntlet_standings.is_sprt %}9{% else %}8{% endif %}">
+                                <div style="margin-bottom:0.35rem; font-size:0.85rem; color:var(--color-font2);">
+                                    Joint 5&times;5 Pentanomial Matrix: <strong>Rows = {{ row.entry.name }} vs C</strong>, <strong>Cols = Baseline (B) vs C</strong> ({{ row.grand_total }} paired openings)
+                                </div>
+                                <table class="gauntlet-matrix-table">
+                                    <thead>
+                                        <tr>
+                                            <th>Cand \ Base</th>
+                                            {% for hdr in gauntlet_standings.bucket_headers %}
+                                                <th>{{ hdr }}</th>
+                                            {% endfor %}
+                                            <th>Total</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {% for mrow in row.matrix_rows %}
+                                            <tr>
+                                                <th>{{ mrow.label }}</th>
+                                                {% for cell in mrow.cells %}
+                                                    <td class="{% if cell.is_diag %}diag-cell{% endif %}" style="background: rgba(59, 130, 246, {{ cell.alpha_bg }});">
+                                                        {{ cell.val }}
+                                                    </td>
+                                                {% endfor %}
+                                                <td style="font-weight:600;">{{ mrow.total }}</td>
+                                            </tr>
+                                        {% endfor %}
+                                        <tr>
+                                            <th>Total</th>
+                                            {% for ctot in row.col_totals %}
+                                                <td style="font-weight:600;">{{ ctot }}</td>
+                                            {% endfor %}
+                                            <td style="font-weight:700;">{{ row.grand_total }}</td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </td>
+                        </tr>
+                    {% empty %}
+                        <tr>
+                            <td colspan="{% if gauntlet_standings.is_sprt %}9{% else %}8{% endif %}" style="text-align:center; color:var(--color-font2);">
+                                No candidates registered for this gauntlet.
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>

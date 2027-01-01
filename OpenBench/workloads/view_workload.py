@@ -41,7 +41,7 @@ from OpenBench.models import *
 
 def view_workload(request, workload, workload_type):
 
-    assert workload_type in [ 'TEST', 'TUNE', 'DATAGEN' ]
+    assert workload_type in [ 'TEST', 'TUNE', 'DATAGEN', 'GAUNTLET' ]
 
     # The individual per-machine Result rows are never sent with the page; they
     # are fetched on demand via the "Fetch Individual Results" button. The
@@ -66,6 +66,12 @@ def view_workload(request, workload, workload_type):
     if workload_type == 'DATAGEN':
         data['type'] = workload_type
         data['dev_text'] = 'Dev'
+
+    if workload_type == 'GAUNTLET':
+        from OpenBench.gauntlet.workloads import build_gauntlet_standings
+        data['type'] = workload_type
+        data['dev_text'] = 'Baseline'
+        data['gauntlet_standings'] = build_gauntlet_standings(workload)
 
     return OpenBench.views.render(request, 'workload.html', data)
 

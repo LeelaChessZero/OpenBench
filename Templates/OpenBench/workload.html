@@ -52,16 +52,16 @@
             <tr><td class="td-label">{{dev_text}} Options</td><td class="engine-options">{{workload.dev_options}}</td></tr>
             <tr><td class="td-label">{{dev_text}} Time</td><td>{{workload.dev_time_control}}</td></tr>
 
-            <!-- All of the Base Engine information, which exists for TESTs, DATAGEN, or custom-Base BAYES -->
-            {% if type == "TEST" or type == "DATAGEN" or is_bayes and workload.dev_id != workload.base_id %}
-                <tr><td class="td-label">Base Engine</td><td>{{workload.base_engine}}</td></tr>
-                <tr><td class="td-label">Base Source</td><td><a href="{{workload.base_repo}}">{{workload.base_repo}}</a></td></tr>
-                <tr><td class="td-label">Base Sha</td><td>{{workload.base.sha}}</td></tr>
-                <tr><td class="td-label">Base Branch</td><td class="branch_name">{{workload.base.name|prettyName}}</td></tr>
-                <tr><td class="td-label">Base Bench</td><td>{{workload.base.bench}}</td></tr>
-                <tr><td class="td-label">Base Network</td><td><a href="{{workload|network_download_link:'base'}}">{{workload.base_netname}}</td></tr>
-                <tr><td class="td-label">Base Options</td><td class="engine-options">{{workload.base_options}}</td></tr>
-                <tr><td class="td-label">Base Time</td><td>{{workload.base_time_control}}</td></tr>
+            <!-- All of the Base Engine information, which exists for TESTs, DATAGEN, GAUNTLET, or custom-Base BAYES -->
+            {% if type == "TEST" or type == "DATAGEN" or type == "GAUNTLET" or is_bayes and workload.dev_id != workload.base_id %}
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Engine</td><td>{{workload.base_engine}}</td></tr>
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Source</td><td><a href="{{workload.base_repo}}">{{workload.base_repo}}</a></td></tr>
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Sha</td><td>{{workload.base.sha}}</td></tr>
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Branch</td><td class="branch_name">{{workload.base.name|prettyName}}</td></tr>
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Bench</td><td>{{workload.base.bench}}</td></tr>
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Network</td><td><a href="{{workload|network_download_link:'base'}}">{{workload.base_netname}}</a></td></tr>
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Options</td><td class="engine-options">{{workload.base_options}}</td></tr>
+                <tr><td class="td-label">{% if type == "GAUNTLET" %}Opponent{% else %}Base{% endif %} Time</td><td>{{workload.base_time_control}}</td></tr>
             {% endif %}
 
             {% if workload|book_download_link %}
@@ -97,6 +97,13 @@
             {% elif type == "DATAGEN" %}
                 <tr><td class="td-label">Genfens Args</td><td>{{workload.genfens_args}}</td></tr>
                 <tr><td class="td-label">Play Reverses</td><td>{{workload.play_reverses}}</td></tr>
+            {% elif type == "GAUNTLET" %}
+                <tr><td class="td-label">Stopping Mode</td><td>{{workload.gauntlet_run.stopping_mode}}</td></tr>
+                {% if workload.gauntlet_run.stopping_mode == "SPRT" %}
+                    <tr><td class="td-label">SPRT Bounds</td><td>[{{workload.gauntlet_run.elo0}}, {{workload.gauntlet_run.elo1}}] (α={{workload.gauntlet_run.alpha}}, β={{workload.gauntlet_run.beta}})</td></tr>
+                {% endif %}
+                <tr><td class="td-label">Max Pairs</td><td>{% if workload.gauntlet_run.max_pairs > 0 %}{{workload.gauntlet_run.max_pairs}}{% else %}Unlimited{% endif %}</td></tr>
+                <tr><td class="td-label">Pairs Per Batch</td><td>{{workload.workload_size}}</td></tr>
             {% endif %}
 
         </table>
@@ -197,6 +204,8 @@
             <pre class="long-statblock" id="long-statblock">{{workload|shortStatBlockHTML}}</pre>
         {% elif type == "DATAGEN" %}
             <pre class="long-statblock" id="long-statblock">{{workload|longStatBlockHTML}}</pre>
+        {% elif type == "GAUNTLET" %}
+            <pre class="long-statblock" id="long-statblock">{{workload|shortStatBlockHTML}}</pre>
         {% endif %}
 
         <!-- Forum to modify the Priority, Throughput, or (Tests only) Workload Size -->
@@ -220,7 +229,7 @@
                         <input value="{{workload.throughput}}" id="throughput" name="throughput">
                     </div>
 
-                    {% if type == "TEST" or type == "DATAGEN" %}
+                    {% if type == "TEST" or type == "DATAGEN" or type == "GAUNTLET" %}
                         <div class="row workflow-edit">
                             <label for="workload_size">Workload Size</label>
                             <input value="{{workload.workload_size}}" id="workload_size" name="workload_size">
@@ -240,8 +249,10 @@
 
     </div>
 
-    <!-- Tune Summary & Graphs -->
-    {% if type == "TUNE" and is_bayes %}
+    <!-- Tune Summary & Graphs / Gauntlet Standings -->
+    {% if type == "GAUNTLET" %}
+        {% include "OpenBench/Blocks/gauntlet_workload.html" %}
+    {% elif type == "TUNE" and is_bayes %}
         {% include "OpenBench/Blocks/bayes_workload.html" %}
     {% elif type == "TUNE" %}
         <div id="parameters" class="w-100 mt-3" style="float:left;">
