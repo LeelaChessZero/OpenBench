@@ -65,7 +65,7 @@ from client import try_forever
 
 ## Basic configuration of the Client. These timeouts can be changed at will
 
-CLIENT_VERSION   = 64 # Client version to send to the Server
+CLIENT_VERSION   = 65 # Client version to send to the Server
 TIMEOUT_HTTP     = 30 # Timeout in seconds for HTTP requests
 TIMEOUT_ERROR    = 60 # Timeout in seconds when any errors are thrown
 TIMEOUT_WORKLOAD = 60 # Timeout in seconds between workload requests
@@ -384,6 +384,69 @@ class ServerReporter:
         return paired_matrix, paired_trinomial, joined_trinomial, joined_penta
 
     @staticmethod
+    def join_gauntlet_batches(entries, batches):
+
+        pairs_by_runner = { i: {} for i in range(len(entries)) }
+        for batch in batches:
+            runner_idx = batch['runner_idx']
+            if runner_idx not in pairs_by_runner:
+                continue
+            for pair in batch.get('pairs', []):
+                pairs_by_runner[runner_idx][pair['pair_idx']] = pair
+
+        base_pairs = pairs_by_runner.get(0, {})
+        base_tri   = [0, 0, 0]
+        base_penta = [0, 0, 0, 0, 0]
+
+        for pair_idx in sorted(base_pairs.keys()):
+            pb = base_pairs[pair_idx]
+            for k in range(3):
+                base_tri[k] += pb['trinomial'][k]
+            base_penta[pb['penta']] += 1
+
+        total_tri   = list(base_tri)
+        total_penta = list(base_penta)
+        candidates  = []
+
+        for i in range(1, len(entries)):
+            cand_pairs     = pairs_by_runner[i]
+            common_indices = sorted(set(base_pairs.keys()) & set(cand_pairs.keys()))
+            joint_5x5      = [[0] * 5 for _ in range(5)]
+            cand_tri       = [0, 0, 0]
+            cand_penta     = [0, 0, 0, 0, 0]
+
+            for pair_idx in common_indices:
+                pb = base_pairs[pair_idx]
+                pc = cand_pairs[pair_idx]
+                joint_5x5[pc['penta']][pb['penta']] += 1
+                for k in range(3):
+                    cand_tri[k] += pc['trinomial'][k]
+                cand_penta[pc['penta']] += 1
+
+            for k in range(3):
+                total_tri[k] += cand_tri[k]
+            for k in range(5):
+                total_penta[k] += cand_penta[k]
+
+            candidates.append({
+                'id'          : entries[i]['id'],
+                'trinomial'   : cand_tri,
+                'pentanomial' : cand_penta,
+                'joint_5x5'   : joint_5x5,
+            })
+
+        gauntlet_results = {
+            'baseline': {
+                'id'          : entries[0]['id'],
+                'trinomial'   : base_tri,
+                'pentanomial' : base_penta,
+            },
+            'candidates': candidates,
+        }
+
+        return gauntlet_results, total_tri, total_penta
+
+    @staticmethod
     def report_results(config, batches, final_report=True):
 
         payload = {
@@ -414,6 +477,13 @@ class ServerReporter:
             payload['pentanomial'     ] = joined_penta
             payload['paired_matrix'   ] = json.dumps(paired_matrix)
             payload['paired_trinomial'] = json.dumps(paired_trinomial)
+
+        elif config.workload['test']['type'] == 'GAUNTLET' and final_report:
+            entries = config.workload['gauntlet']['entries']
+            gauntlet_results, total_tri, total_penta = ServerReporter.join_gauntlet_batches(entries, batches)
+            payload['trinomial'       ] = total_tri
+            payload['pentanomial'     ] = total_penta
+            payload['gauntlet_results'] = json.dumps(gauntlet_results)
 
         # Collapse into a JSON friendly format for Django
         payload['trinomial'  ] = ' '.join(map(str, payload['trinomial'  ]))
@@ -568,9 +638,9 @@ class MatchRunner:
         book_suffix = book_name.split('.')[-1]
 
         # Start position is determined partially by runner index,
-        # except for BAYES_PAIRED where both candidates play the exact same openings
+        # except for BAYES_PAIRED and GAUNTLET where all runners play the exact same openings
         pairs = config.workload['distribution']['pairs-per-runner']
-        if config.workload['test']['type'] == 'BAYES_PAIRED':
+        if config.workload['test']['type'] in ('BAYES_PAIRED', 'GAUNTLET'):
             start = config.workload['test']['book_index']
         else:
             start = config.workload['test']['book_index'] + runner_idx * pairs
@@ -581,17 +651,33 @@ class MatchRunner:
     @staticmethod
     def engine_settings(config, command, branch, scale_factor, runner_idx):
 
+        test_type = config.workload['test']['type']
+
         # Extract configuration from the Workload
-        if config.workload['test']['type'] == 'BAYES_PAIRED' and branch == 'dev':
-            options = config.workload['bayes_paired']['dev_options'][runner_idx]
+        if test_type == 'GAUNTLET' and branch == 'dev':
+            entry        = config.workload['gauntlet']['entries'][runner_idx]
+            options      = entry.get('options', '')
+            engine       = entry.get('engine') or config.workload['test'][branch]['engine']
+            time_control = entry.get('time_control') or config.workload['test'][branch]['time_control']
+            resolved     = getattr(config, 'gauntlet_resolved', None)
+            if resolved and runner_idx < len(resolved) and resolved[runner_idx][0]:
+                command = resolved[runner_idx][0]
+            elif entry.get('binary_path'):
+                command = entry['binary_path']
+        elif test_type == 'BAYES_PAIRED' and branch == 'dev':
+            options      = config.workload['bayes_paired']['dev_options'][runner_idx]
+            engine       = config.workload['test'][branch]['engine']
+            time_control = None
         else:
-            options = config.workload['test'][branch]['options']
-        engine  = config.workload['test'][branch]['engine']
+            options      = config.workload['test'][branch]['options']
+            engine       = config.workload['test'][branch]['engine']
+            time_control = None
+
         syzygy  = config.workload['test']['syzygy_wdl']
 
         # Human-readable name, and scale the time control
         name    = command.replace('.exe', '')
-        control = scale_time_control(config.workload, scale_factor, branch)
+        control = scale_time_control(config.workload, scale_factor, branch, time_control=time_control)
 
         # Set the SyzygyPath if we have them, and are allowed to use them
         if syzygy != 'DISABLED' and config.syzygy_max:
@@ -796,9 +882,9 @@ class ResultsReporter(object):
         self.last_report = 0
         self.pending     = []
 
-        # Don't report until finished, for BULK SPSA or BAYES_PAIRED tests
+        # Don't report until finished, for BULK SPSA, BAYES_PAIRED, or GAUNTLET tests
         test_type = self.config.workload['test']['type']
-        self.bulk = (test_type == 'BAYES_PAIRED') or (
+        self.bulk = (test_type in ('BAYES_PAIRED', 'GAUNTLET')) or (
             test_type == 'SPSA' and self.config.workload['reporting_type'] == 'BULK'
         )
 
@@ -1045,10 +1131,11 @@ def validate_syzygy_exists(config, K):
     return True
 
 
-def scale_time_control(workload, scale_factor, branch):
+def scale_time_control(workload, scale_factor, branch, time_control=None):
 
     # Extract everything from the workload dictionary
-    time_control  = workload['test'][branch]['time_control']
+    if time_control is None:
+        time_control = workload['test'][branch]['time_control']
 
     # Searching for Nodes or Depth time controls ("N=", "D=")
     pattern = r'(?P<mode>((N))|(D))=(?P<value>(\d+))'
@@ -1340,6 +1427,11 @@ def server_request_workload(config):
     if 'workload' in response:
         if response['workload']['test'].get('type') == 'GPU_BENCH':
             print('Workload [GPU_BENCH] %s\n' % (response['workload'].get('bench_job', {}).get('label', '')))
+        elif response['workload']['test'].get('type') == 'GAUNTLET':
+            entries     = response['workload'].get('gauntlet', {}).get('entries', [])
+            base_engine = response['workload']['test']['base']['engine']
+            base_name   = response['workload']['test']['base']['name'  ]
+            print('Workload [GAUNTLET] %d entries vs [%s] %s\n' % (len(entries), base_engine, base_name))
         else:
             dev_engine  = response['workload']['test']['dev' ]['engine']
             dev_name    = response['workload']['test']['dev' ]['name'  ]
@@ -1348,6 +1440,33 @@ def server_request_workload(config):
             print('Workload [%s] %s vs [%s] %s\n' % (dev_engine, dev_name, base_engine, base_name))
 
     config.workload = response.get('workload', None)
+
+
+def prepare_gauntlet_entries(config):
+
+    entries  = config.workload['gauntlet']['entries']
+    orig_dev = config.workload['test'].get('dev', {})
+    cache    = {}
+    resolved = []
+
+    try:
+        for entry in entries:
+            net_sha  = entry.get('network')
+            norm_net = None if (not net_sha or net_sha == 'None') else net_sha
+            key      = (entry['engine'], entry['sha'], norm_net)
+
+            if key not in cache:
+                config.workload['test']['dev'] = {**orig_dev, **entry}
+                net_path   = safe_download_network_weights(config, 'dev')
+                bin_name   = safe_download_engine(config, 'dev', net_path)
+                cache[key] = (bin_name, net_path)
+
+            resolved.append(cache[key])
+    finally:
+        config.workload['test']['dev'] = orig_dev
+
+    config.gauntlet_resolved = resolved
+    return resolved
 
 
 def complete_workload(config):
@@ -1364,13 +1483,22 @@ def complete_workload(config):
         config.workload['test']['book']['name'  ],
     )
 
-    # Download each NNUE file, throws an exception on corruption
-    dev_network  = safe_download_network_weights(config, 'dev' )
-    base_network = safe_download_network_weights(config, 'base')
+    is_gauntlet     = config.workload['test']['type'] == 'GAUNTLET'
+    is_bayes_paired = config.workload['test']['type'] == 'BAYES_PAIRED'
 
-    # Build or download each engine, or exit if an error occured
-    dev_name  = safe_download_engine(config, 'dev' , dev_network )
-    base_name = safe_download_engine(config, 'base', base_network)
+    if is_gauntlet:
+        gauntlet_resolved = prepare_gauntlet_entries(config)
+        base_network      = safe_download_network_weights(config, 'base')
+        dev_name          = gauntlet_resolved[0][0]
+        base_name         = safe_download_engine(config, 'base', base_network)
+    else:
+        # Download each NNUE file, throws an exception on corruption
+        dev_network  = safe_download_network_weights(config, 'dev' )
+        base_network = safe_download_network_weights(config, 'base')
+
+        # Build or download each engine, or exit if an error occured
+        dev_name  = safe_download_engine(config, 'dev' , dev_network )
+        base_name = safe_download_engine(config, 'base', base_network)
 
     # Datagen creates a book on-the-fly
     if config.workload['test']['type'] == 'DATAGEN':
@@ -1380,20 +1508,34 @@ def complete_workload(config):
     dev_scale_factor, base_scale_factor = determine_scale_factor(config, dev_name, base_name)
 
     # Server knows how many copies of the match runner we should run
-    is_bayes_paired = config.workload['test']['type'] == 'BAYES_PAIRED'
     runner_cnt      = config.workload['distribution']['runner-count']
-    task_cnt        = 2 if is_bayes_paired else runner_cnt
-    max_workers     = 1 if is_bayes_paired else runner_cnt
+    if is_gauntlet:
+        task_cnt    = len(gauntlet_resolved)
+        max_workers = 1
+    elif is_bayes_paired:
+        task_cnt    = 2
+        max_workers = 1
+    else:
+        task_cnt    = runner_cnt
+        max_workers = runner_cnt
     concurrency_per = config.workload['distribution']['concurrency-per']
     pairs_per       = config.workload['distribution']['pairs-per-runner']
 
     print () # Record this information
-    if is_bayes_paired:
+    if is_gauntlet:
+        print ('%d sequential paired match runner copies (GAUNTLET)' % (task_cnt))
+    elif is_bayes_paired:
         print ('2 sequential paired match runner copies (BAYES_PAIRED)')
     else:
         print ('%d match runner copies' % (runner_cnt))
     print ('%d concurrent games per copy' % (concurrency_per))
     print ('%d total pairs per match runner copy\n' % (pairs_per))
+
+    def kill_all_runners():
+        MatchRunner.kill_everything(dev_name, base_name)
+        if is_gauntlet:
+            for bin_name in {b for b, _ in gauntlet_resolved if b != dev_name}:
+                utils.kill_process_by_name(bin_name)
 
     # Launch and manage all of the match runner workers
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
@@ -1404,7 +1546,8 @@ def complete_workload(config):
 
         tasks = [] # Create each of the match runner workers
         for x in range(task_cnt):
-            cmd = build_runner_command(config, dev_name, base_name, (dev_scale_factor, base_scale_factor), timestamp, x)
+            entry_dev_name = gauntlet_resolved[x][0] if is_gauntlet else dev_name
+            cmd = build_runner_command(config, entry_dev_name, base_name, (dev_scale_factor, base_scale_factor), timestamp, x)
             tasks.append(executor.submit(run_and_parse_runner, config, cmd, x, results, abort_flag, base_name))
 
         # Process the Queue until we exit, finish, or are told to stop by the server
@@ -1412,12 +1555,12 @@ def complete_workload(config):
             rr = ResultsReporter(config, tasks, results, abort_flag)
             rr.process_until_finished()
             rr.send_errors(timestamp, task_cnt, abort_flag)
-            MatchRunner.kill_everything(dev_name, base_name)
+            kill_all_runners()
 
         # Kill everything during an Exception, but print it
         except (Exception, KeyboardInterrupt):
             abort_flag.set()
-            MatchRunner.kill_everything(dev_name, base_name)
+            kill_all_runners()
             raise
 
         pgn_files = [MatchRunner.pgn_name(config, timestamp, x) for x in range(task_cnt)]

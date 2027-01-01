@@ -506,7 +506,7 @@ def workload(request, workload_type, pk, action=None):
     if action != None:
         return modify_workload(request, pk, action)
 
-    if not (workload := Test.objects.select_related('spsa_run', 'bayes_run').filter(id=int(pk)).first()):
+    if not (workload := Test.objects.select_related('spsa_run', 'bayes_run', 'gauntlet_run').filter(id=int(pk)).first()):
         return redirect(request, '/index/', error='No such Workload exists')
 
     # Trying to view a Tune as a Test, for example
@@ -517,7 +517,7 @@ def workload(request, workload_type, pk, action=None):
 
 def new_workload(request, workload_type):
 
-    if workload_type.upper() not in [ 'TEST', 'TUNE', 'DATAGEN' ]:
+    if workload_type.upper() not in [ 'TEST', 'TUNE', 'DATAGEN', 'GAUNTLET' ]:
         return redirect(request, '/index/', error='Unknown Workload type')
 
     return create_workload(request, workload_type.upper())

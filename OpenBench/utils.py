@@ -562,6 +562,10 @@ def update_test(request, machine):
     raw_paired_tri    = request.POST.get('paired_trinomial', '')
     paired_trinomial  = json.loads(raw_paired_tri) if raw_paired_tri else None
 
+    # Optional Multi-Candidate Paired Gauntlet results payload
+    raw_gauntlet_results = request.POST.get('gauntlet_results', '')
+    gauntlet_results     = json.loads(raw_gauntlet_results) if raw_gauntlet_results else None
+
     with transaction.atomic():
 
         # MASSIVE risk for concurrent access to the Test. select_for_update() will lock the row,
@@ -634,6 +638,11 @@ def update_test(request, machine):
                 test, machine, losses, draws, wins, LL, LD, DD, DW, WW,
                 paired_matrix=paired_matrix, paired_trinomial=paired_trinomial,
             )
+
+        elif test.test_mode == 'GAUNTLET':
+
+            from OpenBench.gauntlet.workloads import record_gauntlet_result
+            record_gauntlet_result(test, gauntlet_results)
 
         elif test.test_mode == 'DATAGEN':
 

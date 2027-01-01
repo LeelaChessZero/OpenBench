@@ -49,10 +49,11 @@ urlpatterns = [
     re_path(r'^machines(?:/(?P<pk>\d+))?/$', views.machines),
     path(r'gpu/benchmarks/', gpu_views.gpu_benchmarks),
 
-    # Links to create, view or manage Workloads (Tests, Tunes, Datagen)
+    # Links to create, view or manage Workloads (Tests, Tunes, Datagen, Gauntlet)
     re_path(r'^bayes/new/$', create_workload_views.new_bayes_workload),
+    re_path(r'^gauntlet/new/$', create_workload_views.new_gauntlet_workload),
     re_path(r'^(?P<workload_type>tune|test|datagen)/new/$', views.new_workload),
-    re_path(r'^(?P<workload_type>tune|test|datagen)/(?P<pk>\d+)(?:/(?P<action>\w+))?/$', views.workload),
+    re_path(r'^(?P<workload_type>tune|test|datagen|gauntlet)/(?P<pk>\d+)(?:/(?P<action>\w+))?/$', views.workload),
 
     # Links for viewing and managing Networks
     path(r'networks/', views.networks),

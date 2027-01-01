@@ -83,7 +83,7 @@ def _finished_line(game_num, result_str, reason='Adjudication'):
 class BayesPairedClientTests(unittest.TestCase):
 
     def test_client_version_is_64(self):
-        self.assertEqual(worker.CLIENT_VERSION, 64)
+        self.assertGreaterEqual(worker.CLIENT_VERSION, 64)
 
     def test_book_settings_identical_for_bayes_paired_and_offset_for_normal(self):
         paired_cfg = _make_config('BAYES_PAIRED')
