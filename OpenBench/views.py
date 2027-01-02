@@ -269,9 +269,9 @@ def profile_config(request):
 
 def index(request, page=1):
 
-    pending   = OpenBench.utils.get_pending_tests()
-    active    = OpenBench.utils.get_active_tests()
-    completed = OpenBench.utils.get_completed_tests()
+    pending   = OpenBench.utils.get_pending_tests().select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
+    active    = OpenBench.utils.get_active_tests().select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
+    completed = OpenBench.utils.get_completed_tests().select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
 
     start, end, paging = OpenBench.utils.getPaging(completed, int(page), 'index')
 
@@ -287,9 +287,9 @@ def index(request, page=1):
 
 def user(request, username, page=1):
 
-    pending   = OpenBench.utils.get_pending_tests().filter(author=username)
-    active    = OpenBench.utils.get_active_tests().filter(author=username)
-    completed = OpenBench.utils.get_completed_tests().filter(author=username)
+    pending   = OpenBench.utils.get_pending_tests().filter(author=username).select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
+    active    = OpenBench.utils.get_active_tests().filter(author=username).select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
+    completed = OpenBench.utils.get_completed_tests().filter(author=username).select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
 
     start, end, paging = OpenBench.utils.getPaging(completed, int(page), 'user/%s' % (username))
 
@@ -305,7 +305,7 @@ def user(request, username, page=1):
 
 def greens(request, page=1):
 
-    completed = OpenBench.utils.get_completed_tests().filter(passed=True)
+    completed = OpenBench.utils.get_completed_tests().filter(passed=True).select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
     start, end, paging = OpenBench.utils.getPaging(completed, int(page), 'greens')
 
     data = { 'completed' : completed[start:end], 'paging' : paging }
@@ -322,7 +322,7 @@ def search(request):
     if not (params := request.GET):
         return render(request, 'search.html', { 'books' : books })
 
-    tests  = Test.objects.all()
+    tests  = Test.objects.select_related('gauntlet_run').prefetch_related('gauntlet_run__entries')
 
     # Optional field-based filters, defaulting to no restriction
 
@@ -506,7 +506,7 @@ def workload(request, workload_type, pk, action=None):
     if action != None:
         return modify_workload(request, pk, action)
 
-    if not (workload := Test.objects.select_related('spsa_run', 'bayes_run', 'gauntlet_run').filter(id=int(pk)).first()):
+    if not (workload := Test.objects.select_related('spsa_run', 'bayes_run', 'gauntlet_run').prefetch_related('gauntlet_run__entries').filter(id=int(pk)).first()):
         return redirect(request, '/index/', error='No such Workload exists')
 
     # Trying to view a Tune as a Test, for example
