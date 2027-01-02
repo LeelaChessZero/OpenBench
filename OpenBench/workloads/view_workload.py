@@ -35,7 +35,7 @@ from django.utils import timezone
 
 import OpenBench.views
 import OpenBench.stats
-from OpenBench.elo_graph import get_elo_graph_data
+from OpenBench.elo_graph import get_elo_graph_data, get_gauntlet_elo_graph_data
 from OpenBench.gpu.scaling import format_scaling_display, get_workload_gpu_regex
 from OpenBench.models import *
 
@@ -72,6 +72,7 @@ def view_workload(request, workload, workload_type):
         data['type'] = workload_type
         data['dev_text'] = 'Baseline'
         data['gauntlet_standings'] = build_gauntlet_standings(workload)
+        data['gauntlet_elo_graph_data'] = get_gauntlet_elo_graph_data(workload)
 
     return OpenBench.views.render(request, 'workload.html', data)
 
