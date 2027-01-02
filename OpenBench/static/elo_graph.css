@@ -206,3 +206,25 @@
 .gauntlet-elo-tooltip-val {
     font-family: 'Courier Prime', monospace;
 }
+
+.gauntlet-arm-elo-graph {
+    box-sizing: border-box;
+    width: 100%;
+    background-color: var(--color1);
+    border: 1px solid var(--color3);
+    border-radius: 4px;
+    padding: 0.55rem 0.7rem 0.45rem;
+    position: relative;
+}
+
+.gauntlet-arm-graph-header {
+    font-size: 0.82rem;
+    font-weight: 600;
+    margin-bottom: 0.35rem;
+}
+
+.gauntlet-arm-graph-header .elo-graph-legend {
+    gap: 0.65rem;
+    font-size: 0.74rem;
+    font-weight: 400;
+}

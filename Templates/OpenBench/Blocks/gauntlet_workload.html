@@ -166,12 +166,21 @@
     }
     .gauntlet-detail-drawer {
         display: flex;
+        flex-direction: column;
+        gap: 0.9rem;
+    }
+    .gauntlet-detail-top {
+        display: flex;
         flex-wrap: wrap;
-        gap: 1.4rem;
+        gap: 1.25rem;
         align-items: flex-start;
     }
     .gauntlet-detail-matrix {
         flex: 0 0 auto;
+    }
+    .gauntlet-detail-graph {
+        flex: 1 1 360px;
+        min-width: 280px;
     }
     .gauntlet-detail-heading {
         font-size: 0.82rem;
@@ -269,14 +278,13 @@
         font-weight: 700;
     }
 
-    /* Arm details panel beside the matrix */
+    /* Arm details cards below the matrix + graph row */
     .gauntlet-detail-info {
-        flex: 1 1 260px;
-        min-width: 240px;
-        display: flex;
-        flex-direction: column;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
         gap: 0.7rem;
         font-size: 0.82rem;
+        width: 100%;
     }
     .gauntlet-info-block {
         background: var(--color1);
@@ -342,6 +350,9 @@
         row.style.display = willOpen ? 'table-row' : 'none';
         if (candRow) candRow.classList.toggle('is-expanded', willOpen);
         if (chevron) chevron.textContent = willOpen ? '\u25BE' : '\u25B8';
+        if (willOpen && typeof window.render_gauntlet_arm_elo_graph === 'function') {
+            window.render_gauntlet_arm_elo_graph(entry_id);
+        }
     }
 </script>
 
@@ -472,43 +483,49 @@
                         <tr id="gauntlet-matrix-{{ row.entry.id }}" class="gauntlet-matrix-row" style="display:none;">
                             <td colspan="{% if gauntlet_standings.is_sprt %}8{% else %}7{% endif %}">
                                 <div class="gauntlet-detail-drawer">
-                                    <div class="gauntlet-detail-matrix">
-                                        <div class="gauntlet-detail-heading">Joint 5&times;5 Pentanomial Matrix</div>
-                                        <div class="gauntlet-detail-sub">
-                                            Rows = <strong>{{ row.entry.name }}</strong> vs Opp &middot; Cols = <strong>Baseline</strong> vs Opp ({{ row.grand_total }} pairs)
-                                        </div>
-                                        <table class="gauntlet-matrix-table">
-                                            <thead>
-                                                <tr>
-                                                    <th class="matrix-corner">Cand \ Base</th>
-                                                    {% for col in gauntlet_standings.bucket_columns %}
-                                                        <th class="matrix-score-col" title="{{ col.title }}">{{ col.label }}</th>
-                                                    {% endfor %}
-                                                    <th class="matrix-total-col">Total</th>
-                                                </tr>
-                                            </thead>
-                                            <tbody>
-                                                {% for mrow in row.matrix_rows %}
+                                    <div class="gauntlet-detail-top">
+                                        <div class="gauntlet-detail-matrix">
+                                            <div class="gauntlet-detail-heading">Joint 5&times;5 Pentanomial Matrix</div>
+                                            <div class="gauntlet-detail-sub">
+                                                Rows = <strong>{{ row.entry.name }}</strong> vs Opp &middot; Cols = <strong>Baseline</strong> vs Opp ({{ row.grand_total }} pairs)
+                                            </div>
+                                            <table class="gauntlet-matrix-table">
+                                                <thead>
                                                     <tr>
-                                                        <th class="matrix-row-hdr" title="{{ mrow.title }}">{{ mrow.label }}</th>
-                                                        {% for cell in mrow.cells %}
-                                                            <td class="matrix-cell matrix-cell-{{ cell.zone }} {% if cell.nonzero %}matrix-cell-nz{% else %}matrix-cell-zero{% endif %}{% if cell.is_diag %} diag-cell{% endif %}"
-                                                                style="background-color: {% if cell.zone == 'better' %}rgba(34, 197, 94, {{ cell.alpha_bg }}){% elif cell.zone == 'worse' %}rgba(239, 68, 68, {{ cell.alpha_bg }}){% else %}rgba(148, 163, 184, {{ cell.alpha_bg }}){% endif %};">
-                                                                {{ cell.val }}
-                                                            </td>
+                                                        <th class="matrix-corner">Cand \ Base</th>
+                                                        {% for col in gauntlet_standings.bucket_columns %}
+                                                            <th class="matrix-score-col" title="{{ col.title }}">{{ col.label }}</th>
                                                         {% endfor %}
-                                                        <td class="matrix-total-col">{{ mrow.total }}</td>
+                                                        <th class="matrix-total-col">Total</th>
                                                     </tr>
-                                                {% endfor %}
-                                                <tr class="matrix-total-row">
-                                                    <th class="matrix-row-hdr">Total</th>
-                                                    {% for ctot in row.col_totals %}
-                                                        <td>{{ ctot }}</td>
+                                                </thead>
+                                                <tbody>
+                                                    {% for mrow in row.matrix_rows %}
+                                                        <tr>
+                                                            <th class="matrix-row-hdr" title="{{ mrow.title }}">{{ mrow.label }}</th>
+                                                            {% for cell in mrow.cells %}
+                                                                <td class="matrix-cell matrix-cell-{{ cell.zone }} {% if cell.nonzero %}matrix-cell-nz{% else %}matrix-cell-zero{% endif %}{% if cell.is_diag %} diag-cell{% endif %}"
+                                                                    style="background-color: {% if cell.zone == 'better' %}rgba(34, 197, 94, {{ cell.alpha_bg }}){% elif cell.zone == 'worse' %}rgba(239, 68, 68, {{ cell.alpha_bg }}){% else %}rgba(148, 163, 184, {{ cell.alpha_bg }}){% endif %};">
+                                                                    {{ cell.val }}
+                                                                </td>
+                                                            {% endfor %}
+                                                            <td class="matrix-total-col">{{ mrow.total }}</td>
+                                                        </tr>
                                                     {% endfor %}
-                                                    <td class="matrix-grand-total">{{ row.grand_total }}</td>
-                                                </tr>
-                                            </tbody>
-                                        </table>
+                                                    <tr class="matrix-total-row">
+                                                        <th class="matrix-row-hdr">Total</th>
+                                                        {% for ctot in row.col_totals %}
+                                                            <td>{{ ctot }}</td>
+                                                        {% endfor %}
+                                                        <td class="matrix-grand-total">{{ row.grand_total }}</td>
+                                                    </tr>
+                                                </tbody>
+                                            </table>
+                                        </div>
+
+                                        <div class="gauntlet-detail-graph">
+                                            <div class="gauntlet-arm-elo-graph" id="gauntlet-arm-graph-{{ row.entry.id }}"></div>
+                                        </div>
                                     </div>
 
                                     <div class="gauntlet-detail-info">
@@ -590,5 +607,4 @@
     </div>
 </div>
 
-<div id="gauntlet-elo-graph" class="w-100 mt-3" style="float:left;"></div>
 {{ gauntlet_elo_graph_data|json_script:"gauntlet-elo-graph-data" }}
