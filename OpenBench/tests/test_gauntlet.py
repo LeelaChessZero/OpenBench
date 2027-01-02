@@ -476,6 +476,21 @@ class GauntletServerUITests(TestCase):
         self.assertIn('Marginal vs Opponent', body)
         self.assertIn('Paired Opening Balance', body)
         self.assertIn('CPuct=2.0', body)
+        self.assertIn('title="Time Control">TC<', body)
+        self.assertIn('title="Better / Tied / Worse openings">Balance<', body)
+        self.assertIn('Efficiency', body)
+        self.assertIn('gauntlet-nowrap', body)
+        self.assertNotIn('effective games', body)
+
+    def test_static_version_auto_detect_and_fallback(self):
+        from OpenBench.config import OPENBENCH_STATIC_VERSION, _detect_static_version
+
+        self.assertTrue(OPENBENCH_STATIC_VERSION)
+        self.assertNotEqual(OPENBENCH_STATIC_VERSION, 'v36')
+        with patch('OpenBench.config.subprocess.check_output', return_value='abc1234\n'):
+            self.assertEqual(_detect_static_version(), 'abc1234')
+        with patch('OpenBench.config.subprocess.check_output', side_effect=OSError('no git')):
+            self.assertEqual(_detect_static_version(), 'v37')
 
     def test_build_gauntlet_standings_matrix_zones_and_drawer_fields(self):
         test, run, e_base, e_a1, e_a2 = self._create_sample_gauntlet()
