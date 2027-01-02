@@ -580,6 +580,13 @@ def build_gauntlet_standings(test):
         }
 
     candidate_rows = []
+    bucket_meta = [
+        ('LL', 'LL (pair score 0.0)'),
+        ('LD', 'LD (pair score 0.25)'),
+        ('M',  'DD + WL (pair score 0.5)'),
+        ('DW', 'DW (pair score 0.75)'),
+        ('WW', 'WW (pair score 1.0)'),
+    ]
     for cand in candidates:
         joint = cand.joint_counts if cand.joint_counts else gstats.empty_joint_5x5()
         pstats = gstats.paired_diff_elo_stats(joint)
@@ -589,35 +596,98 @@ def build_gauntlet_standings(test):
         col_totals = [sum(joint[r][c] for r in range(5)) for c in range(5)]
         max_cell = max((cell for r in joint for cell in r), default=0)
 
+        better_count = 0
+        tied_count = 0
+        worse_count = 0
+
         matrix_rows = []
-        bucket_labels = ['LL (0.0)', 'LD (0.5)', 'DD/WL (1.0)', 'DW (1.5)', 'WW (2.0)']
         for r_idx, row in enumerate(joint):
             cells = []
             for c_idx, val in enumerate(row):
-                alpha_bg = (0.12 + 0.55 * (val / max_cell)) if max_cell > 0 and val > 0 else 0.0
+                if r_idx > c_idx:
+                    zone = 'better'
+                    better_count += val
+                elif r_idx < c_idx:
+                    zone = 'worse'
+                    worse_count += val
+                else:
+                    zone = 'diag'
+                    tied_count += val
+
+                nonzero = (val > 0)
+                if nonzero:
+                    ratio = (val / max_cell) if max_cell > 0 else 0.0
+                    if zone == 'diag':
+                        alpha_bg = 0.08 + 0.14 * ratio
+                    else:
+                        dist = abs(r_idx - c_idx)
+                        alpha_bg = min(0.50, 0.18 + 0.24 * ratio + 0.04 * (dist - 1))
+                else:
+                    alpha_bg = 0.03 if zone == 'diag' else 0.05
+
                 cells.append({
                     'val'      : val,
-                    'is_diag'  : (r_idx == c_idx),
+                    'zone'     : zone,
+                    'nonzero'  : nonzero,
+                    'is_diag'  : (zone == 'diag'),
                     'alpha_bg' : '%.2f' % alpha_bg,
                 })
             matrix_rows.append({
-                'label' : bucket_labels[r_idx],
+                'label' : bucket_meta[r_idx][0],
+                'title' : bucket_meta[r_idx][1],
                 'cells' : cells,
                 'total' : row_totals[r_idx],
             })
 
+        rho = pstats.get('rho')
+        eff_games_factor = (
+            1.0 / (1.0 - rho)
+            if (rho is not None and math.isfinite(rho) and 0.0 < rho < 1.0)
+            else None
+        )
+
+        differs = {
+            'branch'       : (baseline is not None and (cand.engine.sha != baseline.engine.sha or cand.engine.name != baseline.engine.name)),
+            'network'      : (baseline is not None and cand.network != baseline.network),
+            'options'      : (baseline is not None and cand.options != baseline.options),
+            'time_control' : (baseline is not None and cand.time_control != baseline.time_control),
+        }
+
         candidate_rows.append({
-            'entry'       : cand,
-            'pairs'       : pstats.get('pairs', cand.pairs()),
-            'elo'         : elo_pair[0] if elo_pair else pstats.get('cand_elo'),
-            'elo_err'     : elo_pair[1] if elo_pair else None,
-            'delta_elo'   : pstats.get('delta_elo'),
-            'delta_ci95'  : pstats.get('delta_ci95'),
-            'rho'         : pstats.get('rho'),
-            'llr'         : cand.llr,
-            'matrix_rows' : matrix_rows,
-            'col_totals'  : col_totals,
-            'grand_total' : sum(row_totals),
+            'entry'            : cand,
+            'pairs'            : pstats.get('pairs', cand.pairs()),
+            'elo'              : elo_pair[0] if elo_pair else pstats.get('cand_elo'),
+            'elo_err'          : elo_pair[1] if elo_pair else None,
+            'delta_elo'        : pstats.get('delta_elo'),
+            'delta_ci95'       : pstats.get('delta_ci95'),
+            'rho'              : rho,
+            'eff_games_factor' : eff_games_factor,
+            'llr'              : cand.llr,
+            'matrix_rows'      : matrix_rows,
+            'col_totals'       : col_totals,
+            'grand_total'      : sum(row_totals),
+            'better_count'     : better_count,
+            'tied_count'       : tied_count,
+            'worse_count'      : worse_count,
+            'wdl'              : {
+                'wins'   : cand.wins,
+                'draws'  : cand.draws,
+                'losses' : cand.losses,
+            },
+            'hexa'             : {
+                'LL' : cand.LL,
+                'LD' : cand.LD,
+                'DD' : cand.DD,
+                'WL' : cand.WL,
+                'DW' : cand.DW,
+                'WW' : cand.WW,
+            },
+            'options'          : cand.options,
+            'netname'          : cand.netname,
+            'branch_name'      : cand.engine.name,
+            'sha'              : cand.engine.sha,
+            'time_control'     : cand.time_control,
+            'differs'          : differs,
         })
 
     return {
@@ -627,5 +697,6 @@ def build_gauntlet_standings(test):
         'upper_llr'      : upper_llr,
         'baseline'       : baseline_row,
         'candidates'     : candidate_rows,
-        'bucket_headers' : ['LL', 'LD', 'DD/WL', 'DW', 'WW'],
+        'bucket_headers' : [b[0] for b in bucket_meta],
+        'bucket_columns' : [{'label': b[0], 'title': b[1]} for b in bucket_meta],
     }
