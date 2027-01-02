@@ -281,7 +281,7 @@
     /* Arm details cards below the matrix + graph row */
     .gauntlet-detail-info {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+        grid-template-columns: 1.35fr 1fr 1fr;
         gap: 0.7rem;
         font-size: 0.82rem;
         width: 100%;
@@ -291,6 +291,7 @@
         border: 1px solid var(--color3);
         border-radius: 4px;
         padding: 0.55rem 0.75rem;
+        min-width: 0;
     }
     .gauntlet-info-block-title {
         font-size: 0.74rem;
@@ -302,8 +303,8 @@
     }
     .gauntlet-kv {
         display: grid;
-        grid-template-columns: auto minmax(0, 1fr);
-        gap: 0.2rem 0.7rem;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: 0.25rem 0.65rem;
         line-height: 1.35;
     }
     .gauntlet-kv-k {
@@ -312,8 +313,11 @@
     }
     .gauntlet-kv-v {
         color: var(--color-font1);
-        overflow-wrap: anywhere;
-        word-break: break-word;
+        min-width: 0;
+        overflow-wrap: break-word;
+    }
+    .gauntlet-nowrap {
+        white-space: nowrap;
     }
     .gauntlet-diff-tag {
         display: inline-block;
@@ -326,10 +330,17 @@
         vertical-align: middle;
     }
     .gauntlet-balance-line {
-        display: flex;
-        flex-wrap: wrap;
-        gap: 0.65rem;
+        display: inline-flex;
+        flex-wrap: nowrap;
+        white-space: nowrap;
+        gap: 0.35rem;
         align-items: baseline;
+    }
+
+    @media (max-width: 960px) {
+        .gauntlet-detail-info {
+            grid-template-columns: 1fr;
+        }
     }
 
     @media (max-width: 767px) {
@@ -534,7 +545,7 @@
                                             <div class="gauntlet-kv">
                                                 <span class="gauntlet-kv-k">Branch</span>
                                                 <span class="gauntlet-kv-v">
-                                                    {{ row.branch_name }}{% if row.sha %} <span class="gauntlet-muted">({{ row.sha|slice:":8" }})</span>{% endif %}{% if row.differs.branch %}<span class="gauntlet-diff-tag">diff</span>{% endif %}
+                                                    {{ row.branch_name }}{% if row.sha %} <span class="gauntlet-nowrap"><span class="gauntlet-muted">({{ row.sha|slice:":8" }})</span>{% if row.differs.branch %}<span class="gauntlet-diff-tag">diff</span>{% endif %}</span>{% elif row.differs.branch %}<span class="gauntlet-diff-tag">diff</span>{% endif %}
                                                 </span>
                                                 <span class="gauntlet-kv-k">Network</span>
                                                 <span class="gauntlet-kv-v">
@@ -544,9 +555,9 @@
                                                 <span class="gauntlet-kv-v">
                                                     {{ row.options|default:"(default)" }}{% if row.differs.options %}<span class="gauntlet-diff-tag">diff</span>{% endif %}
                                                 </span>
-                                                <span class="gauntlet-kv-k">Time Control</span>
+                                                <span class="gauntlet-kv-k" title="Time Control">TC</span>
                                                 <span class="gauntlet-kv-v">
-                                                    {{ row.time_control }}{% if row.differs.time_control %}<span class="gauntlet-diff-tag">diff</span>{% endif %}
+                                                    <span class="gauntlet-nowrap">{{ row.time_control }}{% if row.differs.time_control %}<span class="gauntlet-diff-tag">diff</span>{% endif %}</span>
                                                 </span>
                                             </div>
                                         </div>
@@ -556,12 +567,12 @@
                                             <div class="gauntlet-kv">
                                                 <span class="gauntlet-kv-k">W / D / L</span>
                                                 <span class="gauntlet-kv-v">
-                                                    {{ row.wdl.wins }} / {{ row.wdl.draws }} / {{ row.wdl.losses }}
-                                                    <span class="gauntlet-muted">({{ row.entry.games }} games)</span>
+                                                    <span class="gauntlet-nowrap">{{ row.wdl.wins }} / {{ row.wdl.draws }} / {{ row.wdl.losses }}</span>
+                                                    <span class="gauntlet-muted gauntlet-nowrap">({{ row.entry.games }} games)</span>
                                                 </span>
                                                 <span class="gauntlet-kv-k">Hexanomial</span>
                                                 <span class="gauntlet-kv-v" title="LL, LD, DD, WL, DW, WW">
-                                                    ({{ row.hexa.LL }}, {{ row.hexa.LD }}, {{ row.hexa.DD }}, {{ row.hexa.WL }}, {{ row.hexa.DW }}, {{ row.hexa.WW }})
+                                                    <span class="gauntlet-nowrap">({{ row.hexa.LL }}, {{ row.hexa.LD }}, {{ row.hexa.DD }}, {{ row.hexa.WL }}, {{ row.hexa.DW }}, {{ row.hexa.WW }})</span>
                                                 </span>
                                             </div>
                                         </div>
@@ -569,21 +580,24 @@
                                         <div class="gauntlet-info-block">
                                             <div class="gauntlet-info-block-title">Paired Opening Balance</div>
                                             <div class="gauntlet-kv">
-                                                <span class="gauntlet-kv-k">Better / Tied / Worse</span>
-                                                <span class="gauntlet-kv-v gauntlet-balance-line">
-                                                    <span class="gauntlet-delta-pos">{{ row.better_count }}</span>
-                                                    <span class="gauntlet-muted">/</span>
-                                                    <span>{{ row.tied_count }}</span>
-                                                    <span class="gauntlet-muted">/</span>
-                                                    <span class="gauntlet-delta-neg">{{ row.worse_count }}</span>
+                                                <span class="gauntlet-kv-k" title="Better / Tied / Worse openings">Balance</span>
+                                                <span class="gauntlet-kv-v">
+                                                    <span class="gauntlet-balance-line gauntlet-nowrap" title="Better / Tied / Worse openings">
+                                                        <span class="gauntlet-delta-pos">{{ row.better_count }}</span>
+                                                        <span class="gauntlet-muted">/</span>
+                                                        <span>{{ row.tied_count }}</span>
+                                                        <span class="gauntlet-muted">/</span>
+                                                        <span class="gauntlet-delta-neg">{{ row.worse_count }}</span>
+                                                    </span>
                                                 </span>
-                                                <span class="gauntlet-kv-k">Variance Reduction</span>
+                                                <span class="gauntlet-kv-k" title="Effective games multiplier from paired-opening variance reduction">Efficiency</span>
                                                 <span class="gauntlet-kv-v">
                                                     {% if row.eff_games_factor is not None %}
-                                                        <strong>{{ row.eff_games_factor|floatformat:2 }}&times;</strong> effective games
-                                                        <span class="gauntlet-muted">(&rho; = {{ row.rho|floatformat:3 }})</span>
+                                                        <strong>{{ row.eff_games_factor|floatformat:2 }}&times;</strong>
+                                                        <span class="gauntlet-muted gauntlet-nowrap">(&rho; = {{ row.rho|floatformat:3 }})</span>
                                                     {% elif row.rho is not None and row.pairs > 0 %}
-                                                        <span class="gauntlet-muted">&rho; = {{ row.rho|floatformat:3 }} (no reduction)</span>
+                                                        <span class="gauntlet-muted gauntlet-nowrap">&rho; = {{ row.rho|floatformat:3 }}</span>
+                                                        <span class="gauntlet-muted gauntlet-nowrap">(no reduction)</span>
                                                     {% else %}
                                                         <span class="gauntlet-muted">N/A</span>
                                                     {% endif %}

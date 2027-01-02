@@ -20,10 +20,24 @@
 
 import json
 import os
+import subprocess
 
 from OpenSite.settings import PROJECT_PATH
 
-OPENBENCH_STATIC_VERSION = 'v36'
+def _detect_static_version(fallback='v37'):
+    try:
+        rev = subprocess.check_output(
+            ['git', 'rev-parse', '--short', 'HEAD'],
+            cwd=PROJECT_PATH,
+            stderr=subprocess.DEVNULL,
+            timeout=2,
+            text=True,
+        ).strip()
+        return rev or fallback
+    except Exception:
+        return fallback
+
+OPENBENCH_STATIC_VERSION = _detect_static_version()
 
 OPENBENCH_CONFIG = None # Initialized by OpenBench/apps.py
 
