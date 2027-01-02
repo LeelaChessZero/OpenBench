@@ -23,6 +23,7 @@ import html
 import re
 
 import OpenBench.config
+import OpenBench.gauntlet.stats
 import OpenBench.models
 import OpenBench.spsa_utils
 import OpenBench.stats
@@ -63,6 +64,34 @@ def gitDiffLink(test):
     return OpenBench.utils.path_join(repo, 'compare',
         '{0}..{1}'.format(test.base.sha[:8], test.dev.sha[:8]))
 
+_GAUNTLET_STATUS_TAGS = {
+    'ACTIVE'  : '',
+    'PASSED'  : '[PASS]',
+    'FAILED'  : '[FAIL]',
+    'FINISHED': '[DONE]',
+}
+
+def _gauntlet_statblock_rows(test):
+    run = test.gauntlet_run
+    # Use .all() so prefetch_related('gauntlet_run__entries') is respected
+    cands = sorted(
+        (e for e in run.entries.all() if not e.is_baseline),
+        key=lambda c: c.index,
+    )
+    name_width = min(max((len(c.name) for c in cands), default=1), 16)
+    arm_rows = []
+    for c in cands:
+        stats = OpenBench.gauntlet.stats.paired_diff_elo_stats(c.joint_counts)
+        arm_rows.append({
+            'name'      : c.name[:16],
+            'pairs'     : stats['pairs'],
+            'delta_elo' : stats['delta_elo'],
+            'delta_ci95': stats['delta_ci95'],
+            'llr'       : c.llr,
+            'tag'       : _GAUNTLET_STATUS_TAGS.get(c.status, ''),
+        })
+    return run, cands, name_width, arm_rows
+
 def shortStatBlock(test):
 
     tri_line   = 'Games: %d W: %d L: %d D: %d' % test.as_nwld()
@@ -98,7 +127,9 @@ def shortStatBlock(test):
     elif test.test_mode == 'SPRT':
         llr_line = 'LLR: %0.2f (%0.2f, %0.2f) [%0.2f, %0.2f]' % (
             test.currentllr, test.lowerllr, test.upperllr, test.elolower, test.eloupper)
-        statlines = [llr_line, tri_line, penta_line] if test.use_penta else [llr_line, tri_line]
+        lower, elo, upper = OpenBench.stats.Elo(test.results())
+        elo_line = 'Elo: %0.2f +- %0.2f (95%%)' % (elo, max(upper - elo, elo - lower))
+        statlines = [llr_line, elo_line, tri_line, penta_line] if test.use_penta else [llr_line, elo_line, tri_line]
 
     elif test.test_mode == 'GAMES':
         lower, elo, upper = OpenBench.stats.Elo(test.results())
@@ -106,21 +137,28 @@ def shortStatBlock(test):
         statlines = [elo_line, tri_line, penta_line] if test.use_penta else [elo_line, tri_line]
 
     elif test.test_mode == 'GAUNTLET':
-        run = test.gauntlet_run
-        cands = list(run.entries.filter(is_baseline=False))
-        total  = len(cands)
-        active = sum(1 for c in cands if c.status == 'ACTIVE')
-        passed = sum(1 for c in cands if c.status == 'PASSED')
-        failed = sum(1 for c in cands if c.status == 'FAILED')
-        mode_line = (
+        run, cands, name_width, arm_rows = _gauntlet_statblock_rows(test)
+        mode_str = (
             'SPRT [%.2f, %.2f]' % (run.elo0, run.elo1)
             if run.stopping_mode == 'SPRT'
-            else 'Fixed %d pairs' % (run.max_pairs)
+            else 'Fixed %dp' % (run.max_pairs)
         )
         statlines = [
-            'Gauntlet: %d cands (%d active, %d pass, %d fail)' % (total, active, passed, failed),
-            '%s | %d Total Games' % (mode_line, test.games),
+            'Gauntlet: %d cands | %s | %d Games' % (len(cands), mode_str, test.games),
         ]
+        for row in arm_rows:
+            name_str = '%-*s' % (name_width, row['name'])
+            if row['pairs'] >= 2:
+                elo_str = '%-15s' % ('%+.2f +- %.2f' % (row['delta_elo'], row['delta_ci95']))
+            else:
+                elo_str = '%-15s' % ('—')
+            line = '%s : %s' % (name_str, elo_str)
+            if run.stopping_mode == 'SPRT':
+                line += ' | LLR: %+.2f' % (row['llr'])
+            line += ' (%dp)' % (row['pairs'])
+            if row['tag']:
+                line += ' %s' % (row['tag'])
+            statlines.append(line)
 
     elif test.test_mode == 'DATAGEN':
         status_line = 'Generated %d/%d Games' % (test.games, test.max_games)
@@ -248,24 +286,46 @@ def shortStatBlockHTML(test):
         return mark_safe('\n'.join(lines))
 
     if test.test_mode == 'GAUNTLET':
-        run = test.gauntlet_run
-        cands = list(run.entries.filter(is_baseline=False))
-        total  = len(cands)
-        active = sum(1 for c in cands if c.status == 'ACTIVE')
-        passed = sum(1 for c in cands if c.status == 'PASSED')
-        failed = sum(1 for c in cands if c.status == 'FAILED')
+        run, cands, name_width, arm_rows = _gauntlet_statblock_rows(test)
         mode_html = (
             _sb('sb-value', 'SPRT') + _sb('sb-dim', ' [%.2f, %.2f]' % (run.elo0, run.elo1))
             if run.stopping_mode == 'SPRT'
-            else _sb('sb-value', 'FIXED') + _sb('sb-dim', ' (%d pairs)' % (run.max_pairs))
+            else _sb('sb-value', 'Fixed') + _sb('sb-dim', ' %dp' % (run.max_pairs))
         )
         lines = [
-            _sb('sb-label', 'Gauntlet: ') + _sb('sb-value', '%d' % total) + _sb('sb-label', ' cands (')
-            + _sb('sb-value', '%d' % active) + _sb('sb-label', ' active, ')
-            + _sb('sb-value', '%d' % passed) + _sb('sb-label', ' pass, ')
-            + _sb('sb-value', '%d' % failed) + _sb('sb-label', ' fail)'),
-            mode_html + _sb('sb-dim', '  |  ') + _sb('sb-value', '%d' % test.games) + _sb('sb-label', ' Total Games'),
+            _sb('sb-label', 'Gauntlet: ')
+            + _sb('sb-value', '%d' % len(cands))
+            + _sb('sb-label', ' cands')
+            + _sb('sb-dim', ' | ')
+            + mode_html
+            + _sb('sb-dim', ' | ')
+            + _sb('sb-value', '%d' % test.games)
+            + _sb('sb-label', ' Games'),
         ]
+        for row in arm_rows:
+            name_str = '%-*s' % (name_width, row['name'])
+            if row['pairs'] >= 2:
+                elo_plain = '%+.2f +- %.2f' % (row['delta_elo'], row['delta_ci95'])
+                pad = ' ' * max(0, 15 - len(elo_plain))
+                elo_html = (
+                    _sb('sb-value', '%+.2f' % row['delta_elo'])
+                    + _sb('sb-dim', ' +- ')
+                    + _sb('sb-value', '%.2f' % row['delta_ci95'])
+                    + pad
+                )
+            else:
+                elo_html = _sb('sb-dim', '%-15s' % '—')
+            row_html = _sb('sb-label', name_str) + _sb('sb-dim', ' : ') + elo_html
+            if run.stopping_mode == 'SPRT':
+                row_html += (
+                    _sb('sb-dim', ' | ')
+                    + _sb('sb-label', 'LLR: ')
+                    + _sb('sb-value', '%+.2f' % row['llr'])
+                )
+            row_html += _sb('sb-dim', ' (%dp)' % row['pairs'])
+            if row['tag']:
+                row_html += ' ' + _sb('sb-value', row['tag'])
+            lines.append(row_html)
         return mark_safe('\n'.join(lines))
 
     # Only tunes get the coloured treatment; anything else is the plain text
