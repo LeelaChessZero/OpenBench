@@ -1104,6 +1104,418 @@
         renderPlot();
     }
 
+    let cachedGauntletGraphData = undefined;
+
+    function getGauntletGraphData() {
+        if (cachedGauntletGraphData !== undefined) return cachedGauntletGraphData;
+        const el = document.getElementById('gauntlet-elo-graph-data');
+        if (!el) {
+            cachedGauntletGraphData = null;
+            return null;
+        }
+        try {
+            cachedGauntletGraphData = JSON.parse(el.textContent);
+        } catch (_err) {
+            cachedGauntletGraphData = null;
+        }
+        return cachedGauntletGraphData;
+    }
+
+    function render_gauntlet_arm_elo_graph(entryId) {
+        const container = document.getElementById('gauntlet-arm-graph-' + entryId);
+        if (!container) return;
+        if (container.dataset.rendered === '1') return;
+
+        const data = getGauntletGraphData();
+        const arms = (data && Array.isArray(data.arms)) ? data.arms : [];
+        const arm = arms.find((a) => String(a.id) === String(entryId));
+
+        container.dataset.rendered = '1';
+        container.innerHTML = '';
+
+        const status = arm ? String(arm.status || 'ACTIVE') : 'ACTIVE';
+        let lineColor = '#8BBAD6';
+        let fillColor = 'rgba(139, 186, 214, 0.22)';
+        if (status === 'PASSED') {
+            lineColor = '#76D576';
+            fillColor = 'rgba(118, 213, 118, 0.22)';
+        } else if (status === 'FAILED') {
+            lineColor = '#FA9696';
+            fillColor = 'rgba(250, 150, 150, 0.22)';
+        }
+
+        const hasSprtBounds =
+            data &&
+            data.stopping_mode === 'SPRT' &&
+            typeof data.elolower === 'number' &&
+            typeof data.eloupper === 'number';
+
+        // Header + compact legend
+        const header = document.createElement('div');
+        header.className = 'elo-graph-header gauntlet-arm-graph-header';
+
+        const title = document.createElement('span');
+        title.textContent = 'Paired \u0394Elo vs Opening Pairs';
+        header.appendChild(title);
+
+        const legend = document.createElement('div');
+        legend.className = 'elo-graph-legend';
+
+        const eloItem = document.createElement('span');
+        eloItem.className = 'elo-graph-legend-item';
+        const eloSwatch = document.createElement('span');
+        eloSwatch.className = 'elo-graph-swatch-line';
+        eloSwatch.style.background = lineColor;
+        eloItem.appendChild(eloSwatch);
+        eloItem.appendChild(document.createTextNode('\u0394Elo'));
+        legend.appendChild(eloItem);
+
+        const ciItem = document.createElement('span');
+        ciItem.className = 'elo-graph-legend-item';
+        const ciSwatch = document.createElement('span');
+        ciSwatch.className = 'elo-graph-swatch-band';
+        ciSwatch.style.background = fillColor;
+        ciSwatch.style.border = `1px solid ${lineColor}55`;
+        ciItem.appendChild(ciSwatch);
+        ciItem.appendChild(document.createTextNode('95% CI'));
+        legend.appendChild(ciItem);
+
+        if (hasSprtBounds) {
+            const sprtItem = document.createElement('span');
+            sprtItem.className = 'elo-graph-legend-item';
+            const sprtSwatch = document.createElement('span');
+            sprtSwatch.className = 'elo-graph-swatch-sprt';
+            sprtItem.appendChild(sprtSwatch);
+            sprtItem.appendChild(document.createTextNode(`SPRT [${data.elolower}, ${data.eloupper}]`));
+            legend.appendChild(sprtItem);
+        }
+
+        header.appendChild(legend);
+        container.appendChild(header);
+
+        const points = (arm && Array.isArray(arm.points)) ? arm.points : [];
+        if (points.length === 0) {
+            const empty = document.createElement('div');
+            empty.className = 'gauntlet-elo-empty';
+            empty.textContent = 'Elo progression graph will appear after 2+ opening pairs are reported.';
+            container.appendChild(empty);
+            return;
+        }
+
+        const W = 540;
+        const H = 215;
+        const margin = { top: 12, right: 16, bottom: 32, left: 48 };
+        const plotW = W - margin.left - margin.right;
+        const plotH = H - margin.top - margin.bottom;
+
+        const maxPairs = Math.max(1, points[points.length - 1][0]);
+        const xAxis = niceTicks(0, maxPairs, 5);
+        const xMax = Math.max(maxPairs, xAxis.max);
+        const yAxis = computeYBounds(
+            points,
+            hasSprtBounds ? data.elolower : null,
+            hasSprtBounds ? data.eloupper : null
+        );
+
+        const xScale = (p) => margin.left + (p / xMax) * plotW;
+        const yScale = (e) => margin.top + (1 - (e - yAxis.min) / (yAxis.max - yAxis.min)) * plotH;
+
+        const wrap = document.createElement('div');
+        wrap.className = 'elo-graph-wrap';
+
+        const clipId = `gauntlet-arm-plot-clip-${entryId}`;
+        const svg = svgEl('svg', {
+            class: 'elo-graph-svg',
+            viewBox: `0 0 ${W} ${H}`,
+            role: 'img',
+            'aria-label': 'Paired Delta Elo and 95% confidence interval per opening pairs',
+        });
+
+        const defs = svgEl('defs');
+        const clip = svgEl('clipPath', { id: clipId });
+        clip.appendChild(svgEl('rect', { x: margin.left, y: margin.top, width: plotW, height: plotH }));
+        defs.appendChild(clip);
+        svg.appendChild(defs);
+
+        // Plot background
+        svg.appendChild(svgEl('rect', {
+            x: margin.left,
+            y: margin.top,
+            width: plotW,
+            height: plotH,
+            fill: '#222222',
+            stroke: '#3B3B3B',
+            'stroke-width': 1,
+        }));
+
+        // Horizontal gridlines & Y ticks
+        for (const t of yAxis.ticks) {
+            if (t < yAxis.min - 1e-9 || t > yAxis.max + 1e-9) continue;
+            const y = yScale(t);
+            const isZero = Math.abs(t) < 1e-9;
+
+            svg.appendChild(svgEl('line', {
+                x1: margin.left,
+                x2: margin.left + plotW,
+                y1: y,
+                y2: y,
+                stroke: isZero ? 'rgba(219, 222, 225, 0.35)' : 'rgba(255, 255, 255, 0.07)',
+                'stroke-width': isZero ? 1.2 : 1,
+                ...(isZero ? { 'stroke-dasharray': '4 4' } : {}),
+            }));
+
+            const label = svgEl('text', {
+                x: margin.left - 7,
+                y: y + 3.5,
+                'text-anchor': 'end',
+                fill: '#949BA4',
+                'font-size': 10.5,
+            });
+            label.textContent = Number.isInteger(t) ? String(t) : t.toFixed(1);
+            svg.appendChild(label);
+        }
+
+        // Vertical gridlines & X ticks
+        for (const t of xAxis.ticks) {
+            if (t < 0 || t > xMax + 1e-9) continue;
+            const x = xScale(t);
+
+            svg.appendChild(svgEl('line', {
+                x1: x,
+                x2: x,
+                y1: margin.top,
+                y2: margin.top + plotH,
+                stroke: 'rgba(255, 255, 255, 0.07)',
+                'stroke-width': 1,
+            }));
+
+            const label = svgEl('text', {
+                x: x,
+                y: margin.top + plotH + 14,
+                'text-anchor': 'middle',
+                fill: '#949BA4',
+                'font-size': 10.5,
+            });
+            label.textContent = formatGames(t);
+            svg.appendChild(label);
+        }
+
+        // Axis titles
+        const xTitle = svgEl('text', {
+            x: margin.left + plotW / 2,
+            y: H - 3,
+            'text-anchor': 'middle',
+            fill: '#949BA4',
+            'font-size': 10.5,
+        });
+        xTitle.textContent = 'Opening Pairs';
+        svg.appendChild(xTitle);
+
+        const yTitle = svgEl('text', {
+            x: 13,
+            y: margin.top + plotH / 2,
+            'text-anchor': 'middle',
+            fill: '#949BA4',
+            'font-size': 10.5,
+            transform: `rotate(-90 13 ${margin.top + plotH / 2})`,
+        });
+        yTitle.textContent = '\u0394Elo';
+        svg.appendChild(yTitle);
+
+        // Clipped data layer
+        const dataGroup = svgEl('g', { 'clip-path': `url(#${clipId})` });
+
+        // SPRT bounds reference lines
+        if (hasSprtBounds) {
+            const bounds = [
+                { val: data.elolower, color: 'rgba(250, 150, 150, 0.48)' },
+                { val: data.eloupper, color: 'rgba(118, 213, 118, 0.48)' },
+            ];
+            for (const b of bounds) {
+                if (b.val >= yAxis.min && b.val <= yAxis.max) {
+                    const y = yScale(b.val);
+                    dataGroup.appendChild(svgEl('line', {
+                        x1: margin.left,
+                        x2: margin.left + plotW,
+                        y1: y,
+                        y2: y,
+                        stroke: b.color,
+                        'stroke-width': 1,
+                        'stroke-dasharray': '3 4',
+                    }));
+                }
+            }
+        }
+
+        if (points.length === 1) {
+            const [pr, lo, elo, hi] = points[0];
+            const x = xScale(pr);
+            dataGroup.appendChild(svgEl('line', {
+                x1: x,
+                x2: x,
+                y1: yScale(hi),
+                y2: yScale(lo),
+                stroke: lineColor,
+                'stroke-width': 2,
+                'stroke-opacity': 0.55,
+            }));
+            dataGroup.appendChild(svgEl('circle', {
+                cx: x,
+                cy: yScale(elo),
+                r: 3.5,
+                fill: lineColor,
+            }));
+        } else {
+            const upperCoords = points.map((p) => `${xScale(p[0]).toFixed(1)},${yScale(p[3]).toFixed(1)}`);
+            const lowerCoords = points.slice().reverse().map((p) => `${xScale(p[0]).toFixed(1)},${yScale(p[1]).toFixed(1)}`);
+            const areaD = `M ${upperCoords.join(' L ')} L ${lowerCoords.join(' L ')} Z`;
+
+            dataGroup.appendChild(svgEl('path', {
+                d: areaD,
+                fill: fillColor,
+                stroke: 'none',
+            }));
+            dataGroup.appendChild(svgEl('path', {
+                d: `M ${upperCoords.join(' L ')}`,
+                fill: 'none',
+                stroke: lineColor,
+                'stroke-opacity': 0.35,
+                'stroke-width': 1,
+            }));
+            dataGroup.appendChild(svgEl('path', {
+                d: `M ${points.map((p) => `${xScale(p[0]).toFixed(1)},${yScale(p[1]).toFixed(1)}`).join(' L ')}`,
+                fill: 'none',
+                stroke: lineColor,
+                'stroke-opacity': 0.35,
+                'stroke-width': 1,
+            }));
+
+            const eloD = 'M ' + points.map((p) => `${xScale(p[0]).toFixed(1)},${yScale(p[2]).toFixed(1)}`).join(' L ');
+            dataGroup.appendChild(svgEl('path', {
+                d: eloD,
+                fill: 'none',
+                stroke: lineColor,
+                'stroke-width': 2,
+                'stroke-linejoin': 'round',
+                'stroke-linecap': 'round',
+            }));
+        }
+
+        svg.appendChild(dataGroup);
+
+        // Hover crosshair + tooltip
+        const hoverGroup = svgEl('g', { style: 'display: none;' });
+        const hoverLine = svgEl('line', {
+            y1: margin.top,
+            y2: margin.top + plotH,
+            stroke: 'rgba(219, 222, 225, 0.4)',
+            'stroke-width': 1,
+            'stroke-dasharray': '3 3',
+        });
+        const hoverDot = svgEl('circle', {
+            r: 4,
+            fill: lineColor,
+            stroke: '#222222',
+            'stroke-width': 1.5,
+        });
+        hoverGroup.appendChild(hoverLine);
+        hoverGroup.appendChild(hoverDot);
+        svg.appendChild(hoverGroup);
+
+        const tooltip = document.createElement('div');
+        tooltip.className = 'elo-graph-tooltip';
+
+        const overlay = svgEl('rect', {
+            x: margin.left,
+            y: margin.top,
+            width: plotW,
+            height: plotH,
+            fill: 'transparent',
+            style: 'cursor: crosshair;',
+        });
+
+        function findNearest(pairsVal) {
+            let best = points[0];
+            let bestDist = Math.abs(points[0][0] - pairsVal);
+            for (let i = 1; i < points.length; i++) {
+                const dist = Math.abs(points[i][0] - pairsVal);
+                if (dist < bestDist) {
+                    bestDist = dist;
+                    best = points[i];
+                }
+            }
+            return best;
+        }
+
+        function updateHover(clientX) {
+            const rect = svg.getBoundingClientRect();
+            if (rect.width <= 0) return;
+            const svgX = ((clientX - rect.left) / rect.width) * W;
+            const pairsVal = Math.max(0, Math.min(xMax, ((svgX - margin.left) / plotW) * xMax));
+            const pt = findNearest(pairsVal);
+
+            const px = xScale(pt[0]);
+            const py = Math.max(margin.top, Math.min(margin.top + plotH, yScale(pt[2])));
+
+            hoverLine.setAttribute('x1', px);
+            hoverLine.setAttribute('x2', px);
+            hoverDot.setAttribute('cx', px);
+            hoverDot.setAttribute('cy', py);
+            hoverGroup.style.display = '';
+
+            const halfErr = ((pt[3] - pt[1]) / 2).toFixed(2);
+            tooltip.innerHTML = '';
+
+            const rows = [
+                ['Pairs: ', pt[0].toLocaleString()],
+                ['\u0394Elo: ', `${formatSigned(pt[2])} \u00b1 ${halfErr}`],
+                ['95% CI: ', `[${formatSigned(pt[1])}, ${formatSigned(pt[3])}]`],
+            ];
+            for (const [lbl, val] of rows) {
+                const rowDiv = document.createElement('div');
+                const lblSpan = document.createElement('span');
+                lblSpan.className = 'elo-graph-tooltip-muted';
+                lblSpan.textContent = lbl;
+                rowDiv.appendChild(lblSpan);
+                rowDiv.appendChild(document.createTextNode(val));
+                tooltip.appendChild(rowDiv);
+            }
+            tooltip.style.display = 'block';
+
+            const relX = (px / W) * rect.width;
+            const relY = (py / H) * rect.height;
+            const tipW = tooltip.offsetWidth;
+            const tipH = tooltip.offsetHeight;
+
+            let left = relX + 12;
+            if (left + tipW > rect.width - 6) {
+                left = Math.max(6, relX - tipW - 12);
+            }
+            const top = Math.max(6, Math.min(rect.height - tipH - 6, relY - tipH / 2));
+
+            tooltip.style.left = `${left}px`;
+            tooltip.style.top = `${top}px`;
+        }
+
+        function hideHover() {
+            hoverGroup.style.display = 'none';
+            tooltip.style.display = 'none';
+        }
+
+        overlay.addEventListener('mousemove', (e) => updateHover(e.clientX));
+        overlay.addEventListener('mouseleave', hideHover);
+        overlay.addEventListener('touchmove', (e) => {
+            if (e.touches.length > 0) updateHover(e.touches[0].clientX);
+        }, { passive: true });
+        overlay.addEventListener('touchend', hideHover);
+
+        svg.appendChild(overlay);
+        wrap.appendChild(svg);
+        wrap.appendChild(tooltip);
+        container.appendChild(wrap);
+    }
+
     window.render_elo_graph = render_elo_graph;
     window.render_gauntlet_elo_graph = render_gauntlet_elo_graph;
+    window.render_gauntlet_arm_elo_graph = render_gauntlet_arm_elo_graph;
 })();

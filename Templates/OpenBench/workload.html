@@ -21,11 +21,6 @@
             fetch_summary({{workload.id}});
             {% if type == "TEST" %}
                 render_elo_graph({{elo_graph|safe}});
-            {% elif type == "GAUNTLET" %}
-                var gauntletGraphEl = document.getElementById('gauntlet-elo-graph-data');
-                if (gauntletGraphEl) {
-                    render_gauntlet_elo_graph(JSON.parse(gauntletGraphEl.textContent));
-                }
             {% elif is_bayes %}
                 init_bayes_dashboard({{workload.id}});
             {% endif %}

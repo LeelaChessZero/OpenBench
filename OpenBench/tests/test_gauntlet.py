@@ -7,6 +7,7 @@ from django.test import TestCase
 
 from OpenBench.gauntlet.workloads import (
     assign_gauntlet_workload,
+    build_gauntlet_standings,
     create_gauntlet,
     record_gauntlet_result,
 )
@@ -443,7 +444,7 @@ class GauntletServerUITests(TestCase):
         self.assertEqual(redir.status_code, 302)
         self.assertEqual(redir['Location'], '/gauntlet/%d/' % test.id)
 
-        # Detail page renders standings, baseline, candidates, and 5x5 matrix toggle
+        # Detail page renders standings, baseline, candidates, and clickable 5x5 matrix drawer
         resp = self.client.get('/gauntlet/%d/' % test.id)
         self.assertEqual(resp.status_code, 200)
         body = resp.content.decode('utf-8')
@@ -453,6 +454,102 @@ class GauntletServerUITests(TestCase):
         self.assertIn('Candidate-A2', body)
         self.assertIn('toggle_gauntlet_matrix', body)
         self.assertIn('gauntlet-matrix-%d' % e_a1.id, body)
+        # Compact multi-line headers & no separate 5x5 column button
+        self.assertIn('Games<br/>(Pairs)', body)
+        self.assertIn('Elo<br/>vs Opp', body)
+        self.assertIn('ΔElo<br/>vs Base', body)
+        self.assertNotIn('<th>5×5</th>', body)
+        # Clickable row & chevron
+        self.assertIn('class="gauntlet-cand-row"', body)
+        self.assertIn('gauntlet-chevron-%d' % e_a1.id, body)
+        # Matrix M header (not DD/WL), triangle & total classes
+        self.assertIn('title="DD + WL (pair score 0.5)"', body)
+        self.assertNotIn('DD/WL', body)
+        self.assertIn('matrix-cell-better matrix-cell-nz', body)
+        self.assertIn('matrix-cell-diag matrix-cell-nz', body)
+        self.assertIn('matrix-cell-worse matrix-cell-zero', body)
+        self.assertIn('matrix-total-col', body)
+        self.assertIn('matrix-total-row', body)
+        self.assertIn('matrix-grand-total', body)
+        # Inline arm details drawer
+        self.assertIn('Arm Configuration', body)
+        self.assertIn('Marginal vs Opponent', body)
+        self.assertIn('Paired Opening Balance', body)
+        self.assertIn('CPuct=2.0', body)
+
+    def test_build_gauntlet_standings_matrix_zones_and_drawer_fields(self):
+        test, run, e_base, e_a1, e_a2 = self._create_sample_gauntlet()
+
+        # Construct a 5x5 joint matrix with entries below diagonal (better),
+        # on diagonal (tied), and above diagonal (worse), with positive correlation rho.
+        joint = [[0] * 5 for _ in range(5)]
+        joint[0][0] = 4   # diag (tied)
+        joint[2][2] = 10  # diag (tied)
+        joint[4][4] = 6   # diag (tied) -> tied_count = 20
+        joint[3][2] = 7   # r=3 > c=2 (better)
+        joint[4][1] = 2   # r=4 > c=1 (better) -> better_count = 9
+        joint[1][3] = 3   # r=1 < c=3 (worse)
+        joint[0][2] = 1   # r=0 < c=2 (worse) -> worse_count = 4
+
+        record_gauntlet_result(test, {
+            'baseline': {'id': e_base.id, 'trinomial': [10, 40, 16], 'pentanomial': [4, 2, 11, 3, 6]},
+            'candidates': [
+                {
+                    'id': e_a1.id,
+                    'trinomial': [12, 24, 30],
+                    'pentanomial': [5, 3, 10, 7, 8],
+                    'joint_5x5': joint,
+                },
+            ],
+        })
+        test.save()
+
+        standings = build_gauntlet_standings(test)
+        self.assertEqual(standings['bucket_headers'], ['LL', 'LD', 'M', 'DW', 'WW'])
+        self.assertEqual(standings['bucket_columns'][2]['label'], 'M')
+        self.assertEqual(standings['bucket_columns'][2]['title'], 'DD + WL (pair score 0.5)')
+
+        row_a1 = standings['candidates'][0]
+        self.assertEqual(row_a1['better_count'], 9)
+        self.assertEqual(row_a1['tied_count'], 20)
+        self.assertEqual(row_a1['worse_count'], 4)
+        self.assertEqual(row_a1['grand_total'], 33)
+        self.assertGreater(row_a1['rho'], 0.0)
+        self.assertAlmostEqual(
+            row_a1['eff_games_factor'], 1.0 / (1.0 - row_a1['rho']), places=6
+        )
+
+        # Arm metadata & diff flags vs baseline
+        self.assertEqual(row_a1['options'], 'Threads=1 Hash=16 CPuct=2.0')
+        self.assertEqual(row_a1['netname'], 'net-baseline')
+        self.assertEqual(row_a1['branch_name'], 'cand-A1')
+        self.assertEqual(row_a1['sha'], '1' * 40)
+        self.assertEqual(row_a1['time_control'], '10.0+0.10')
+        self.assertTrue(row_a1['differs']['branch'])
+        self.assertFalse(row_a1['differs']['network'])
+        self.assertTrue(row_a1['differs']['options'])
+        self.assertFalse(row_a1['differs']['time_control'])
+
+        # WDL and hexanomial fields
+        self.assertEqual(row_a1['wdl'], {'wins': 30, 'draws': 24, 'losses': 12})
+        self.assertEqual(sum(row_a1['hexa'].values()), 33)
+
+        # Verify cell zone & nonzero classification
+        mrows = row_a1['matrix_rows']
+        self.assertEqual([r['label'] for r in mrows], ['LL', 'LD', 'M', 'DW', 'WW'])
+        # Below diagonal (r=3, c=2): better, nonzero
+        self.assertEqual(mrows[3]['cells'][2]['zone'], 'better')
+        self.assertTrue(mrows[3]['cells'][2]['nonzero'])
+        # Above diagonal (r=1, c=3): worse, nonzero
+        self.assertEqual(mrows[1]['cells'][3]['zone'], 'worse')
+        self.assertTrue(mrows[1]['cells'][3]['nonzero'])
+        # Above diagonal zero cell (r=0, c=4): worse, zero
+        self.assertEqual(mrows[0]['cells'][4]['zone'], 'worse')
+        self.assertFalse(mrows[0]['cells'][4]['nonzero'])
+        # Diagonal (r=2, c=2): diag, nonzero
+        self.assertEqual(mrows[2]['cells'][2]['zone'], 'diag')
+        self.assertTrue(mrows[2]['cells'][2]['nonzero'])
+        self.assertTrue(mrows[2]['cells'][2]['is_diag'])
 
     def test_update_test_endpoint_all_failed_and_candidate_validation(self):
         from django.test import RequestFactory

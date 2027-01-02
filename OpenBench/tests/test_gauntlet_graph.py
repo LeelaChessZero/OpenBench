@@ -284,9 +284,11 @@ class GauntletEloGraphTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         body = resp.content.decode('utf-8')
 
-        self.assertIn('id="gauntlet-elo-graph"', body)
+        self.assertNotIn('id="gauntlet-elo-graph"', body)
+        self.assertIn('id="gauntlet-arm-graph-%d"' % cand1.id, body)
+        self.assertIn('id="gauntlet-arm-graph-%d"' % cand2.id, body)
         self.assertIn('id="gauntlet-elo-graph-data"', body)
-        self.assertIn('render_gauntlet_elo_graph', body)
+        self.assertIn('render_gauntlet_arm_elo_graph', body)
 
         match = re.search(
             r'<script id="gauntlet-elo-graph-data" type="application/json">(.*?)</script>',
