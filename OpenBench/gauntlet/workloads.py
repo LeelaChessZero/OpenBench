@@ -543,6 +543,9 @@ def record_gauntlet_result(test, gauntlet_results):
         elif all(c.status == GauntletEntry.Status.FAILED for c in candidates):
             test.failed = True
 
+    from OpenBench.elo_graph import record_elo_point
+    record_elo_point(test)
+
 
 def _marginal_elo_str(entry):
     penta = entry.as_penta()
