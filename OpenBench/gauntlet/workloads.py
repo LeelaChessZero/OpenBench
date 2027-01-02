@@ -257,7 +257,7 @@ def verify_gauntlet(request):
         'alpha'           : alpha,
         'beta'            : beta,
         'max_pairs'       : max_pairs,
-        'pairs_per_batch' : int(request.POST['gauntlet_pairs_per_batch']) if not errors else 1,
+        'pairs_per_batch' : int(request.POST.get('gauntlet_pairs_per_batch', '2')) if not errors else 2,
     }
 
     return errors, dev_info, base_info, raw_candidates, settings
