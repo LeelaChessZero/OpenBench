@@ -33,10 +33,11 @@ import OpenBench.gpu.scaling
 import OpenBench.utils
 
 from OpenBench.config import OPENBENCH_CONFIG
-from OpenBench.models import Book, EngineConfig, Network, Result, Test
+from OpenBench.models import Book, EngineConfig, GauntletEntry, Network, Result, Test
 from OpenBench.spsa_utils import spsa_workload_assignment_dict
 
 from django.db import transaction
+from django.db.models import Count
 
 def get_workload(request, machine):
 
@@ -196,13 +197,47 @@ def valid_machine_regexes(workload, machine):
 
     return OpenBench.gpu.scaling.valid_gpu_regex(workload, machine)
 
+def _effective_throughput_map(workloads):
+
+    # GAUNTLET workloads run (1 + K) paired matches per batch across K active candidates.
+    # Scale their effective throughput by max(1, K) in a single bulk query so they receive
+    # proportional fleet share while candidates are active, and scale back down as candidates
+    # are eliminated. Non-GAUNTLET workloads keep their configured throughput unchanged.
+
+    gauntlet_ids = [w.id for w in workloads if w.test_mode == 'GAUNTLET']
+    active_counts = {}
+
+    if gauntlet_ids:
+        rows = (
+            GauntletEntry.objects
+            .filter(
+                gauntlet_run__test_id__in=gauntlet_ids,
+                is_baseline=False,
+                status=GauntletEntry.Status.ACTIVE,
+            )
+            .values('gauntlet_run__test_id')
+            .annotate(cnt=Count('id'))
+        )
+        active_counts = {row['gauntlet_run__test_id']: row['cnt'] for row in rows}
+
+    return {
+        w.id: (
+            w.throughput * max(1, active_counts.get(w.id, 0))
+            if w.test_mode == 'GAUNTLET'
+            else w.throughput
+        )
+        for w in workloads
+    }
+
 def compute_resource_distribution(workloads, machine, has_focus):
 
     # Return a thread count, and engine name for each workload, as well as the throughput.
     # The throughput may be scaled down later, due to balance_engine_throughputs
 
+    eff_throughputs = _effective_throughput_map(workloads)
+
     worker_dist = {
-        workload.id : { 'threads' : 0, 'engine' : workload.dev_engine, 'throughput' : workload.throughput }
+        workload.id : { 'threads' : 0, 'engine' : workload.dev_engine, 'throughput' : eff_throughputs[workload.id] }
             for workload in workloads
     }
 

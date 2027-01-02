@@ -27,7 +27,12 @@ from OpenBench.templatetags.mytags import (
     shortStatBlockHTML,
     workload_url,
 )
-from OpenBench.workloads.get_workload import workload_to_dictionary
+from OpenBench.workloads.get_workload import (
+    _effective_throughput_map,
+    compute_resource_distribution,
+    select_workload,
+    workload_to_dictionary,
+)
 
 
 class GauntletServerUITests(TestCase):
@@ -520,4 +525,127 @@ class GauntletServerUITests(TestCase):
         self.assertEqual(e_a1.status, GauntletEntry.Status.FAILED)
         self.assertEqual(e_a2.status, GauntletEntry.Status.FAILED)
         self.assertEqual(test.games, 3000)
+
+    def test_create_gauntlet_default_pairs_per_batch(self):
+        import re
+
+        resp = self.client.get('/gauntlet/new/')
+        self.assertEqual(resp.status_code, 200)
+        body = resp.content.decode('utf-8')
+        m = re.search(r'<input[^>]*name="gauntlet_pairs_per_batch"[^>]*>', body)
+        self.assertIsNotNone(m, 'gauntlet_pairs_per_batch input missing')
+        self.assertIn('value="2"', m.group(0))
+        self.assertIn('active candidates', body)
+
+    def test_select_workload_gauntlet_effective_throughput_scales_with_active_candidates(self):
+        from django.test import RequestFactory
+
+        # Create a 4-candidate GAUNTLET and an equal-priority, equal-throughput SPRT test
+        gauntlet_test, run, e_base, e_a1, e_a2 = self._create_sample_gauntlet(stopping_mode='SPRT')
+        gauntlet_test.priority = 0
+        gauntlet_test.throughput = 1000
+        gauntlet_test.save()
+
+        e_a3 = GauntletEntry.objects.create(
+            gauntlet_run=run, index=3, name='Candidate-A3', is_baseline=False,
+            engine=e_a1.engine, engine_name='Lc0', repo=gauntlet_test.dev_repo,
+            network='AAAABBBB', netname='net-baseline',
+            options='Threads=1 Hash=16 CPuct=4.0', time_control='10.0+0.10',
+            joint_counts=[[0] * 5 for _ in range(5)],
+        )
+        e_a4 = GauntletEntry.objects.create(
+            gauntlet_run=run, index=4, name='Candidate-A4', is_baseline=False,
+            engine=e_a1.engine, engine_name='Lc0', repo=gauntlet_test.dev_repo,
+            network='AAAABBBB', netname='net-baseline',
+            options='Threads=1 Hash=16 CPuct=5.0', time_control='10.0+0.10',
+            joint_counts=[[0] * 5 for _ in range(5)],
+        )
+
+        sprt_test = Test.objects.create(
+            author='tester',
+            book_name=self.book.name,
+            dev=e_a1.engine,
+            dev_repo='https://github.com/LeelaChessZero/lc0',
+            dev_engine='Lc0',
+            dev_options='Threads=1 Hash=16',
+            dev_network='AAAABBBB',
+            dev_netname='net-baseline',
+            dev_time_control='10.0+0.10',
+            base=gauntlet_test.base,
+            base_repo='https://github.com/LeelaChessZero/lc0',
+            base_engine='Lc0',
+            base_options='Threads=1 Hash=16',
+            base_network='AAAABBBB',
+            base_netname='net-baseline',
+            base_time_control='10.0+0.10',
+            workload_size=8,
+            priority=0,
+            throughput=1000,
+            test_mode='SPRT',
+            approved=True,
+        )
+
+        def make_machine(secret, workload_id=0):
+            return Machine.objects.create(
+                user=self.user,
+                secret=secret,
+                workload=workload_id,
+                info={
+                    'concurrency': 2,
+                    'sockets': 1,
+                    'physical_cores': 4,
+                    'os_name': 'Linux',
+                    'supported': ['Lc0'],
+                    'syzygy_max': 0,
+                },
+            )
+
+        # 1 machine on SPRT, 1 machine on GAUNTLET (equal concurrency=2)
+        make_machine('worker-sprt-1', workload_id=sprt_test.id)
+        make_machine('worker-gauntlet-1', workload_id=gauntlet_test.id)
+        next_machine = make_machine('worker-next', workload_id=0)
+
+        rf = RequestFactory()
+        req = rf.post('/clientGetWorkload/', data={})
+
+        # Single bulk query for _effective_throughput_map (no N+1)
+        with self.assertNumQueries(1):
+            eff_map = _effective_throughput_map([sprt_test, gauntlet_test])
+        self.assertEqual(eff_map[sprt_test.id], 1000)
+        self.assertEqual(eff_map[gauntlet_test.id], 4000)
+
+        worker_dist, _ = compute_resource_distribution([sprt_test, gauntlet_test], next_machine, False)
+        self.assertEqual(worker_dist[sprt_test.id]['throughput'], 1000)
+        self.assertEqual(worker_dist[gauntlet_test.id]['throughput'], 4000)
+
+        # Next machine goes to GAUNTLET because (2+2)/4000 = 0.001 < (2+2)/1000 = 0.004
+        chosen = select_workload(req, next_machine)
+        self.assertEqual(chosen.id, gauntlet_test.id)
+
+        # Assign that second machine to GAUNTLET too
+        next_machine.workload = gauntlet_test.id
+        next_machine.save(update_fields=['workload', 'updated'])
+
+        # Eliminate 3 candidates (2 FAILED, 1 PASSED) -> 1 active candidate remains -> scales down to 1x
+        e_a2.status = GauntletEntry.Status.FAILED
+        e_a2.save(update_fields=['status'])
+        e_a3.status = GauntletEntry.Status.FAILED
+        e_a3.save(update_fields=['status'])
+        e_a4.status = GauntletEntry.Status.PASSED
+        e_a4.save(update_fields=['status'])
+
+        eff_map_after = _effective_throughput_map([sprt_test, gauntlet_test])
+        self.assertEqual(eff_map_after[sprt_test.id], 1000)
+        self.assertEqual(eff_map_after[gauntlet_test.id], 1000)
+
+        # Now GAUNTLET has 2 machines (threads=4, throughput=1000) and SPRT has 1 machine (threads=2, throughput=1000),
+        # so the next machine goes to SPRT
+        fourth_machine = make_machine('worker-fourth', workload_id=0)
+        chosen_after = select_workload(req, fourth_machine)
+        self.assertEqual(chosen_after.id, sprt_test.id)
+
+        # Edge case: 0 active candidates still floors multiplier at 1x (never 0 / ZeroDivisionError)
+        e_a1.status = GauntletEntry.Status.FAILED
+        e_a1.save(update_fields=['status'])
+        self.assertEqual(_effective_throughput_map([gauntlet_test])[gauntlet_test.id], 1000)
 
