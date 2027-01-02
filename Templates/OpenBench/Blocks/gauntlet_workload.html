@@ -119,7 +119,7 @@
             {% with base=gauntlet_standings.baseline %}
             <div class="gauntlet-baseline-bar">
                 <div>
-                    <span class="gb-label">Baseline (B)</span><br>
+                    <span class="gb-label">Baseline</span><br>
                     <span class="gb-val">{{ base.entry.name }}</span>
                     {% if base.entry.netname %}<span style="color:var(--color-font2);"> ({{ base.entry.netname }})</span>{% endif %}
                 </div>
@@ -128,7 +128,7 @@
                     <span class="gauntlet-pill gauntlet-status-{{ base.entry.status }}">{{ base.entry.status }}</span>
                 </div>
                 <div>
-                    <span class="gb-label">Games vs Opponent (C)</span><br>
+                    <span class="gb-label">Games vs Opponent</span><br>
                     <span class="gb-val">{{ base.entry.games }}</span>
                     <span style="color:var(--color-font2);">({{ base.pairs }} pairs)</span>
                 </div>
@@ -137,7 +137,7 @@
                     <span class="gb-val">{{ base.entry.wins }} / {{ base.entry.draws }} / {{ base.entry.losses }}</span>
                 </div>
                 <div>
-                    <span class="gb-label">Elo vs Opponent (C)</span><br>
+                    <span class="gb-label">Elo vs Opponent</span><br>
                     <span class="gb-val">
                         {% if base.elo is not None %}
                             {{ base.elo|floatformat:2 }} &plusmn; {{ base.elo_err|floatformat:2 }}
@@ -158,8 +158,8 @@
                         <th>Candidate</th>
                         <th>Status</th>
                         <th>Games (Pairs)</th>
-                        <th>Elo vs C</th>
-                        <th>Paired &Delta;Elo vs B (&plusmn;95% CI)</th>
+                        <th>Elo vs Opp</th>
+                        <th>Paired &Delta;Elo vs Base (&plusmn;95% CI)</th>
                         <th>&rho;</th>
                         {% if gauntlet_standings.is_sprt %}
                             <th>LLR</th>
@@ -226,7 +226,7 @@
                         <tr id="gauntlet-matrix-{{ row.entry.id }}" class="gauntlet-matrix-row" style="display:none;">
                             <td colspan="{% if gauntlet_standings.is_sprt %}9{% else %}8{% endif %}">
                                 <div style="margin-bottom:0.35rem; font-size:0.85rem; color:var(--color-font2);">
-                                    Joint 5&times;5 Pentanomial Matrix: <strong>Rows = {{ row.entry.name }} vs C</strong>, <strong>Cols = Baseline (B) vs C</strong> ({{ row.grand_total }} paired openings)
+                                    Joint 5&times;5 Pentanomial Matrix: <strong>Rows = {{ row.entry.name }} vs Opp</strong>, <strong>Cols = Baseline vs Opp</strong> ({{ row.grand_total }} paired openings)
                                 </div>
                                 <table class="gauntlet-matrix-table">
                                     <thead>
